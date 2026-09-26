@@ -1,0 +1,259 @@
+"""Hardware inventory, sensor telemetry, and adaptive-controller endpoints."""
+
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.core.live_system import (
+    camera_manager,
+    pico_reader,
+    signal_output,
+    traffic_controller,
+)
+
+
+router = APIRouter()
+
+
+class UltrasonicReading(BaseModel):
+    channel: int = Field(ge=1, le=10)
+    distance_cm: Optional[float] = Field(default=None, ge=0)
+    present: Optional[bool] = None
+
+
+class UltrasonicPayload(BaseModel):
+    sensors: list[UltrasonicReading] = Field(min_length=1, max_length=10)
+
+
+def _mcp_pin_names(channel_number: int) -> str:
+    local_light = channel_number if channel_number <= 5 else channel_number - 5
+    output_start = (local_light - 1) * 3
+    output_names = []
+    for output in range(output_start, output_start + 3):
+        bank = "A" if output < 8 else "B"
+        pin = output if output < 8 else output - 8
+        output_names.append(f"GP{bank}{pin}")
+    return " / ".join(output_names)
+
+
+def _component_inventory(controller: dict, cameras: dict, pico: dict, output: dict) -> list[dict]:
+    ultrasonic_live = any(
+        channel["ultrasonic_fresh"] for channel in controller["channels"]
+    )
+    return [
+        {
+            "id": "main-controller",
+            "name": "Raspberry Pi 4 Model B",
+            "role": "Main controller and web server",
+            "quantity": 1,
+            "interface": "I2C, USB and localhost",
+            "status": "online",
+            "detail": "Runs traffic logic, the API, YOLO processing and the dashboard.",
+        },
+        {
+            "id": "sensor-controller",
+            "name": "Raspberry Pi Pico / Pico 2",
+            "role": "Ultrasonic sensor controller",
+            "quantity": 1,
+            "interface": f"USB serial at {pico['port']}",
+            "status": "online" if pico["connected"] else "configured",
+            "detail": "Polls ten HC-SR04 sensors sequentially and reports stop-line presence.",
+        },
+        {
+            "id": "gpio-expanders",
+            "name": "MCP23017 GPIO Expanders",
+            "role": "Traffic-light outputs",
+            "quantity": 2,
+            "interface": "I2C at 0x20 and 0x21",
+            "status": "online" if output["connected"] else "configured",
+            "detail": "Thirty outputs are assigned to ten signal modules; two outputs remain spare.",
+        },
+        {
+            "id": "ultrasonic-sensors",
+            "name": "HC-SR04 Ultrasonic Sensors",
+            "role": "Stop-line presence and camera fallback",
+            "quantity": 10,
+            "interface": "Pico GPIO GP2-GP21",
+            "status": "online" if ultrasonic_live else "awaiting_telemetry",
+            "detail": "Confirms waiting vehicles, green extension and lane-clear events.",
+        },
+        {
+            "id": "traffic-lights",
+            "name": "3-color Traffic Light Modules",
+            "role": "Centrally coordinated signal heads",
+            "quantity": 10,
+            "interface": "30 MCP23017 output channels",
+            "status": "online" if output["connected"] else "virtual",
+            "detail": "The controller enforces green, yellow and all-red transitions across all channels.",
+        },
+        {
+            "id": "webcams",
+            "name": "USB Webcams",
+            "role": "Lane vehicle count and queue demand",
+            "quantity": None,
+            "interface": "Powered USB hub camera indices 0-7",
+            "status": "online" if cameras["active_count"] else "configured",
+            "detail": f"{cameras['active_count']} persistent camera worker(s) currently active.",
+        },
+        {
+            "id": "usb-hub",
+            "name": "8-Port Powered USB Hub",
+            "role": "Webcam connectivity and power",
+            "quantity": 1,
+            "interface": "USB to Raspberry Pi 4",
+            "status": "configured",
+            "detail": "Uses its own supply to avoid loading the Raspberry Pi USB rail.",
+        },
+        {
+            "id": "power",
+            "name": "Dedicated Power Supplies",
+            "role": "Pi 4 and USB hub power",
+            "quantity": 2,
+            "interface": "Separate regulated supplies",
+            "status": "configured",
+            "detail": "One supply for the Raspberry Pi 4 and one for the powered USB hub.",
+        },
+    ]
+
+
+@router.get("/status")
+def get_hardware_status():
+    """Return inventory plus current camera, sensor, controller and output state."""
+    controller = traffic_controller.snapshot()
+    pico = pico_reader.status()
+    output = signal_output.status()
+    cameras = camera_manager.status()
+    live_channels = {
+        channel["channel"]: channel for channel in controller["channels"]
+    }
+    channels = []
+
+    for channel_number in range(1, 11):
+        live = live_channels[channel_number]
+        gpio_offset = 2 + ((channel_number - 1) * 2)
+        expander_number = 1 if channel_number <= 5 else 2
+        expander_address = "0x20" if expander_number == 1 else "0x21"
+        telemetry_sources = []
+        if live["camera_fresh"]:
+            telemetry_sources.append("camera")
+        if live["ultrasonic_fresh"]:
+            telemetry_sources.append("ultrasonic")
+
+        channels.append({
+            "channel": channel_number,
+            "sensor_id": f"HC-SR04-{channel_number:02d}",
+            "sensor_pins": f"TRIG GP{gpio_offset} / ECHO GP{gpio_offset + 1}",
+            "traffic_light_id": f"TL-{channel_number:02d}",
+            "expander": f"MCP23017 #{expander_number}",
+            "expander_address": expander_address,
+            "light_pins": _mcp_pin_names(channel_number),
+            "distance_cm": live["ultrasonic_distance_cm"],
+            "ultrasonic_present": live["ultrasonic_present"],
+            "ultrasonic_fresh": live["ultrasonic_fresh"],
+            "camera_count": live["camera_count"],
+            "camera_fresh": live["camera_fresh"],
+            "has_demand": live["has_demand"],
+            "demand_score": live["demand_score"],
+            "waiting_seconds": live["waiting_seconds"],
+            "signal_phase": live["signal_phase"],
+            "status": (
+                "+".join(telemetry_sources) if telemetry_sources else "awaiting_telemetry"
+            ),
+        })
+
+    any_live_hardware = output["connected"] or pico["connected"] or cameras["active_count"] > 0
+    return {
+        "hardware_enabled": settings.HARDWARE_ENABLED,
+        "hardware_host": settings.HARDWARE_HOST if settings.HARDWARE_ENABLED else None,
+        "hardware_port": settings.HARDWARE_PORT if settings.HARDWARE_ENABLED else None,
+        "status": "connected" if any_live_hardware else "configured",
+        "mode": "hardware" if settings.HARDWARE_ENABLED else "simulation",
+        "components": _component_inventory(controller, cameras, pico, output),
+        "capacity": {
+            "sensor_channels": 10,
+            "traffic_lights": 10,
+            "signal_outputs_used": 30,
+            "signal_outputs_available": 32,
+            "usb_hub_ports": settings.CAMERA_MAX_ACTIVE,
+        },
+        "data_flow": [
+            "HC-SR04 sensors -> Pico presence telemetry -> adaptive controller",
+            "USB webcams -> persistent YOLO workers -> per-lane vehicle counts",
+            "Camera count + ultrasonic presence + waiting time -> lane demand score",
+            "Adaptive controller -> yellow/all-red safety sequence -> MCP23017 signals",
+        ],
+        "safety_notes": [
+            "Reduce every HC-SR04 ECHO signal from 5 V to 3.3 V before it reaches a Pico GPIO.",
+            "Keep MCP_OUTPUT_ENABLED false until signal-driver polarity and current limits are verified.",
+            "Connect the controller, sensor, signal-driver and power-supply grounds together.",
+            "The default conflict policy permits only one green or yellow channel at a time.",
+        ],
+        "controller": controller,
+        "signal_output": output,
+        "pico_serial": pico,
+        "cameras": cameras,
+        "channels": channels,
+    }
+
+
+@router.post("/controller/start")
+def start_controller():
+    """Start centralized adaptive decisions."""
+    if (
+        settings.HARDWARE_ENABLED
+        and settings.MCP_OUTPUT_ENABLED
+        and not signal_output.connected
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Physical output is enabled but MCP23017 boards are not connected",
+        )
+    traffic_controller.start()
+    return {"success": True, "controller": traffic_controller.snapshot()}
+
+
+@router.post("/controller/stop")
+def stop_controller():
+    """Stop adaptive decisions and command all channels red."""
+    traffic_controller.stop("Stopped by operator; all signals red")
+    return {"success": True, "controller": traffic_controller.snapshot()}
+
+
+@router.post("/ultrasonic")
+def receive_ultrasonic(payload: UltrasonicPayload):
+    """Accept one batch of Pico-compatible ultrasonic readings."""
+    accepted = 0
+    for reading in payload.sensors:
+        present = reading.present
+        if present is None:
+            present = (
+                reading.distance_cm is not None
+                and 0 < reading.distance_cm <= settings.ULTRASONIC_PRESENCE_THRESHOLD_CM
+            )
+        traffic_controller.update_ultrasonic(
+            reading.channel,
+            reading.distance_cm,
+            present,
+        )
+        accepted += 1
+    return {
+        "success": True,
+        "accepted": accepted,
+        "controller": traffic_controller.snapshot(),
+    }
+
+
+@router.post("/signal")
+def send_signal_command(direction: str, phase: str):
+    """Reject unsafe direct output changes; centralized control owns all signals."""
+    return {
+        "success": False,
+        "message": (
+            "Direct signal commands are disabled. Use the adaptive controller so "
+            "conflict checks, yellow, and all-red clearance cannot be bypassed."
+        ),
+        "requested_direction": direction,
+        "requested_phase": phase,
+    }

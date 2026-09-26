@@ -1,0 +1,331 @@
+"""
+Real-time camera-based vehicle detection with YOLO support
+"""
+import cv2
+import numpy as np
+from typing import List, Tuple, Optional
+import logging
+from dataclasses import dataclass
+import os
+from pathlib import Path
+from threading import Lock
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Detection:
+    """Vehicle detection result"""
+    class_name: str
+    confidence: float
+    bbox: Tuple[int, int, int, int]  # x, y, width, height
+
+
+class CameraDetector:
+    """
+    Smart vehicle detector - uses YOLO if available, falls back to background subtraction
+    """
+    
+    def __init__(
+        self,
+        camera_index: int = 0,
+        use_yolo: bool = True,
+        shared_yolo_detector: Optional["YOLODetector"] = None,
+    ):
+        self.camera_index = camera_index
+        self.cap: Optional[cv2.VideoCapture] = None
+        self.use_yolo = use_yolo
+        
+        # Background subtraction (fallback)
+        self.bg_subtractor = cv2.createBackgroundSubtractorMOG2(
+            history=100,
+            varThreshold=50,
+            detectShadows=False
+        )
+        self.min_contour_area = 6000
+        
+        # Try to initialize YOLO
+        self.yolo_detector = shared_yolo_detector
+        if use_yolo and self.yolo_detector is None:
+            try:
+                # Look for YOLO weights in backend directory
+                backend_dir = Path(__file__).parent.parent.parent
+                yolo_weights = backend_dir / "yolov4-tiny.weights"
+                yolo_cfg = backend_dir / "yolov4-tiny.cfg"
+                coco_names = backend_dir / "coco.names"
+                
+                if yolo_weights.exists() and yolo_cfg.exists():
+                    self.yolo_detector = YOLODetector(
+                        str(yolo_weights),
+                        str(yolo_cfg),
+                        str(coco_names) if coco_names.exists() else None
+                    )
+                    if self.yolo_detector.is_available():
+                        logger.info("🚀 YOLO AI detector initialized successfully!")
+                    else:
+                        logger.warning("⚠️  YOLO detector failed, using background subtraction")
+                        self.yolo_detector = None
+                else:
+                    logger.warning("⚠️  YOLO weights not found, using background subtraction")
+            except Exception as e:
+                logger.warning(f"⚠️  Could not initialize YOLO: {e}, using background subtraction")
+                self.yolo_detector = None
+        
+    def start_camera(self) -> bool:
+        """Start camera capture"""
+        try:
+            self.cap = cv2.VideoCapture(self.camera_index)
+            if not self.cap.isOpened():
+                logger.error(f"Failed to open camera {self.camera_index}")
+                return False
+            
+            # Set camera properties for better performance
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            self.cap.set(cv2.CAP_PROP_FPS, 30)
+            
+            logger.info(f"Camera {self.camera_index} started successfully")
+            return True
+        except Exception as e:
+            logger.error(f"Error starting camera: {e}")
+            return False
+    
+    def stop_camera(self):
+        """Stop camera capture"""
+        if self.cap:
+            self.cap.release()
+            self.cap = None
+            logger.info("Camera stopped")
+    
+    def detect_vehicles(self) -> Tuple[Optional[np.ndarray], List[Detection], int]:
+        """
+        Detect vehicles in current frame using YOLO or background subtraction
+        
+        Returns:
+            frame: Current frame (BGR)
+            detections: List of detected vehicles
+            vehicle_count: Total count of vehicles detected
+        """
+        if not self.cap or not self.cap.isOpened():
+            return None, [], 0
+        
+        ret, frame = self.cap.read()
+        if not ret:
+            return None, [], 0
+        
+        # Use YOLO if available
+        if self.yolo_detector and self.yolo_detector.is_available():
+            detections, vehicle_count = self.yolo_detector.detect(frame, confidence_threshold=0.4)
+            
+            # Draw detections on frame
+            colors = {
+                'car': (0, 255, 0),      # Green
+                'motorcycle': (255, 0, 0), # Blue
+                'bus': (0, 165, 255),    # Orange
+                'truck': (0, 0, 255)     # Red
+            }
+            
+            for det in detections:
+                x, y, w, h = det.bbox
+                color = colors.get(det.class_name, (0, 255, 255))
+                
+                cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
+                label = f"{det.class_name}: {det.confidence:.2f}"
+                cv2.putText(frame, label, (x, y - 10),
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+            
+            # Add info overlay
+            cv2.putText(frame, f"Vehicles: {vehicle_count} (YOLO AI)", (10, 30),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+            cv2.putText(frame, "AI Detection Active", (10, 60),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            
+            return frame, detections, vehicle_count
+        
+        # Fallback to background subtraction
+        return self._detect_with_background_subtraction(frame)
+    
+    def _detect_with_background_subtraction(self, frame: np.ndarray) -> Tuple[np.ndarray, List[Detection], int]:
+        """Background subtraction fallback method"""
+        # Apply background subtraction
+        fg_mask = self.bg_subtractor.apply(frame, learningRate=0.01)
+        
+        # Clean up mask
+        _, fg_mask = cv2.threshold(fg_mask, 200, 255, cv2.THRESH_BINARY)
+        # Morphological operations to remove noise
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, kernel, iterations=1)
+        
+        # Find contours (potential vehicles)
+        contours, _ = cv2.findContours(
+            fg_mask,
+            cv2.RETR_EXTERNAL,
+            cv2.CHAIN_APPROX_SIMPLE
+        )
+        
+        detections = []
+        vehicle_count = 0
+        
+        for contour in contours:
+            area = cv2.contourArea(contour)
+            
+            if area > self.min_contour_area:
+                # Get bounding box
+                x, y, w, h = cv2.boundingRect(contour)
+                
+                # Simple heuristic: aspect ratio for vehicles
+                aspect_ratio = w / h if h > 0 else 0
+                
+                if 0.5 < aspect_ratio < 3.0:  # Typical vehicle aspect ratio
+                    vehicle_count += 1
+                    
+                    # Simple classification
+                    class_name = "vehicle"
+                    
+                    detection = Detection(
+                        class_name=class_name,
+                        confidence=0.7,
+                        bbox=(x, y, w, h)
+                    )
+                    detections.append(detection)
+                    
+                    # Draw detection on frame
+                    color = (0, 255, 0)  # Green
+                    cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
+                    cv2.putText(frame, f"Vehicle", (x, y - 10),
+                               cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+        
+        # Add vehicle count to frame with warning
+        cv2.putText(frame, f"Vehicles: {vehicle_count} (Basic)", (10, 30),
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+        cv2.putText(frame, "Background Subtraction Mode", (10, 60),
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
+        
+        return frame, detections, vehicle_count
+    
+    def __del__(self):
+        """Cleanup"""
+        self.stop_camera()
+
+
+class YOLODetector:
+    """
+    YOLO-based vehicle detector (requires model weights)
+    This is a placeholder that can be implemented when YOLO weights are available
+    """
+    
+    def __init__(self, model_path: str, config_path: str, classes_path: str):
+        self.model_path = model_path
+        self.config_path = config_path
+        self.classes_path = classes_path
+        self.net = None
+        self.classes = []
+        self._inference_lock = Lock()
+        
+        # Try to load YOLO model
+        try:
+            self._load_model()
+        except Exception as e:
+            logger.warning(f"YOLO model not available: {e}")
+    
+    def _load_model(self):
+        """Load YOLO model (DNN module)"""
+        try:
+            # Load class names
+            if self.classes_path and os.path.exists(self.classes_path):
+                with open(self.classes_path, 'r') as f:
+                    self.classes = [line.strip() for line in f.readlines()]
+            else:
+                # Default COCO classes for vehicles
+                self.classes = ['person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 
+                               'train', 'truck', 'boat', 'traffic light']
+            
+            # Load YOLO network using Darknet format
+            self.net = cv2.dnn.readNetFromDarknet(self.config_path, self.model_path)
+            self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+            self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+            
+            logger.info("YOLO model loaded successfully")
+        except Exception as e:
+            logger.error(f"Failed to load YOLO model: {e}")
+            raise
+    
+    def detect(self, frame: np.ndarray, confidence_threshold: float = 0.5) -> Tuple[List[Detection], int]:
+        """
+        Detect vehicles using YOLO
+        
+        Args:
+            frame: Input image (BGR)
+            confidence_threshold: Minimum confidence for detection
+        
+        Returns:
+            detections: List of detected vehicles
+            vehicle_count: Count of vehicles
+        """
+        if self.net is None:
+            return [], 0
+        
+        height, width = frame.shape[:2]
+        
+        # Create blob from image
+        blob = cv2.dnn.blobFromImage(
+            frame,
+            1/255.0,
+            (416, 416),
+            swapRB=True,
+            crop=False
+        )
+        
+        # OpenCV DNN networks are not safe for concurrent setInput/forward
+        # calls. Multi-camera workers share this detector and serialize only
+        # the inference section to limit Raspberry Pi memory usage.
+        with self._inference_lock:
+            self.net.setInput(blob)
+
+            # Get output layer names
+            layer_names = self.net.getLayerNames()
+            output_layers = [layer_names[i - 1] for i in self.net.getUnconnectedOutLayers()]
+
+            # Run forward pass
+            outputs = self.net.forward(output_layers)
+        
+        # Process detections
+        detections = []
+        vehicle_count = 0
+        
+        # Vehicle classes in COCO dataset
+        vehicle_classes = ['car', 'motorcycle', 'bus', 'truck']
+        
+        for output in outputs:
+            for detection in output:
+                scores = detection[5:]
+                class_id = np.argmax(scores)
+                confidence = scores[class_id]
+                
+                class_name = self.classes[class_id] if class_id < len(self.classes) else "unknown"
+                
+                if confidence > confidence_threshold and class_name in vehicle_classes:
+                    # Get bounding box
+                    center_x = int(detection[0] * width)
+                    center_y = int(detection[1] * height)
+                    w = int(detection[2] * width)
+                    h = int(detection[3] * height)
+                    
+                    x = int(center_x - w / 2)
+                    y = int(center_y - h / 2)
+                    
+                    vehicle_count += 1
+                    
+                    det = Detection(
+                        class_name=class_name,
+                        confidence=float(confidence),
+                        bbox=(x, y, w, h)
+                    )
+                    detections.append(det)
+        
+        return detections, vehicle_count
+    
+    def is_available(self) -> bool:
+        """Check if YOLO model is available"""
+        return self.net is not None

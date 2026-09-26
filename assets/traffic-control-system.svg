@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Traffic Control System</title>
+  <desc id="description">A traffic light with red, yellow and green signals on a dark blue background.</desc>
+  <defs>
+    <linearGradient id="background" x1="32" y1="24" x2="224" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="256" height="256" rx="54" fill="url(#background)"/>
+  <path d="M128 192v34" stroke="#cbd5e1" stroke-width="14" stroke-linecap="round"/>
+  <path d="M91 230h74" stroke="#cbd5e1" stroke-width="14" stroke-linecap="round"/>
+  <rect x="72" y="25" width="112" height="178" rx="29" fill="#111827" stroke="#e2e8f0" stroke-width="8"/>
+  <circle cx="128" cy="71" r="25" fill="#ef4444" filter="url(#glow)"/>
+  <circle cx="128" cy="114" r="25" fill="#f59e0b" filter="url(#glow)"/>
+  <circle cx="128" cy="157" r="25" fill="#22c55e" filter="url(#glow)"/>
+  <path d="M42 68h18M196 68h18M42 114h18M196 114h18M42 160h18M196 160h18" stroke="#7dd3fc" stroke-width="8" stroke-linecap="round" opacity=".8"/>
+</svg>
