@@ -164,7 +164,7 @@ const Dashboard = () => {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-white">Operations Dashboard</h2>
-          <p className="text-slate-400 mt-1">Raspberry Pi traffic controller overview</p>
+          <p className="text-slate-400 mt-1">Live traffic monitoring — Municipality of Boac</p>
         </div>
       </div>
 
@@ -172,7 +172,7 @@ const Dashboard = () => {
       {hardwareError && (
         <div className="flex items-center gap-3 px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-lg text-sm text-red-400">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Could not reach the backend — hardware status is unavailable. Is the server running?</span>
+          <span>Could not reach the backend. Make sure the FastAPI server is running on port 8000.</span>
         </div>
       )}
 

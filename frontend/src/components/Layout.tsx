@@ -100,7 +100,7 @@ const Layout = () => {
           </div>
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-xs text-slate-500">System online</span>
+            <span className="text-xs text-slate-500">System online · Raspberry Pi 4 · 8-channel controller</span>
           </div>
         </header>
 

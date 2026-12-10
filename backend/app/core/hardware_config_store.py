@@ -28,7 +28,18 @@ PICO_KEYS = {
     "ULTRASONIC_PRESENCE_THRESHOLD_CM",
 }
 
-ALL_KEYS = MCP_KEYS | PICO_KEYS
+# Traffic signal timing keys
+TIMING_KEYS = {
+    "SIGNAL_MIN_GREEN",
+    "SIGNAL_MAX_GREEN",
+    "SIGNAL_YELLOW",
+    "SIGNAL_ALL_RED",
+    "ADAPTIVE_SECONDS_PER_VEHICLE",
+    "ULTRASONIC_STALE_SECONDS",
+    "CAMERA_STALE_SECONDS",
+}
+
+ALL_KEYS = MCP_KEYS | PICO_KEYS | TIMING_KEYS
 
 
 def _get_db():
@@ -102,6 +113,37 @@ def get_mcp_config(fallback_settings) -> dict:
         "first_address": _int("MCP_FIRST_ADDRESS", fallback_settings.MCP_FIRST_ADDRESS),
         "second_address": _int("MCP_SECOND_ADDRESS", fallback_settings.MCP_SECOND_ADDRESS),
         "active_high": _bool("MCP_ACTIVE_HIGH", fallback_settings.MCP_ACTIVE_HIGH),
+    }
+
+
+def get_timing_config(fallback_settings) -> dict:
+    """
+    Return traffic signal timing config, preferring database values.
+    """
+    stored = load_config()
+
+    def _int(key: str, default: int) -> int:
+        v = stored.get(key)
+        try:
+            return int(v) if v is not None else default
+        except (ValueError, TypeError):
+            return default
+
+    def _float(key: str, default: float) -> float:
+        v = stored.get(key)
+        try:
+            return float(v) if v is not None else default
+        except (ValueError, TypeError):
+            return default
+
+    return {
+        "min_green": _int("SIGNAL_MIN_GREEN", fallback_settings.SIGNAL_MIN_GREEN),
+        "max_green": _int("SIGNAL_MAX_GREEN", fallback_settings.SIGNAL_MAX_GREEN),
+        "yellow": _int("SIGNAL_YELLOW", fallback_settings.SIGNAL_YELLOW),
+        "all_red": _int("SIGNAL_ALL_RED", fallback_settings.SIGNAL_ALL_RED),
+        "seconds_per_vehicle": _float("ADAPTIVE_SECONDS_PER_VEHICLE", fallback_settings.ADAPTIVE_SECONDS_PER_VEHICLE),
+        "ultrasonic_stale_seconds": _float("ULTRASONIC_STALE_SECONDS", fallback_settings.ULTRASONIC_STALE_SECONDS),
+        "camera_stale_seconds": _float("CAMERA_STALE_SECONDS", fallback_settings.CAMERA_STALE_SECONDS),
     }
 
 

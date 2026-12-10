@@ -377,3 +377,67 @@ def save_pico_config(config: PicoConfigUpdate):
         "message": "Pico serial configuration saved and applied",
         "pico": pico_reader.status(),
     }
+
+
+class TimingConfigUpdate(BaseModel):
+    min_green: int = Field(ge=5, le=120)
+    max_green: int = Field(ge=10, le=300)
+    yellow: int = Field(ge=1, le=10)
+    all_red: int = Field(ge=1, le=10)
+    seconds_per_vehicle: float = Field(ge=0.5, le=10.0)
+    ultrasonic_stale_seconds: float = Field(ge=1.0, le=30.0)
+    camera_stale_seconds: float = Field(ge=1.0, le=30.0)
+
+
+@router.get("/config/timing")
+def get_timing_config():
+    """Return current traffic signal timing configuration."""
+    from app.core.hardware_config_store import get_timing_config
+    return get_timing_config(settings)
+
+
+@router.post("/config/timing")
+def save_timing_config(config: TimingConfigUpdate):
+    """
+    Persist signal timing settings and apply them to the running controller immediately.
+    """
+    from app.core.hardware_config_store import save_config
+
+    if config.min_green >= config.max_green:
+        raise HTTPException(
+            status_code=400,
+            detail="Minimum green must be less than maximum green",
+        )
+
+    # Apply to the live controller immediately
+    traffic_controller.min_green_seconds = float(config.min_green)
+    traffic_controller.max_green_seconds = float(config.max_green)
+    traffic_controller.yellow_seconds = float(config.yellow)
+    traffic_controller.all_red_seconds = float(config.all_red)
+    traffic_controller.seconds_per_vehicle = float(config.seconds_per_vehicle)
+    traffic_controller.camera_stale_seconds = float(config.camera_stale_seconds)
+    traffic_controller.ultrasonic_stale_seconds = float(config.ultrasonic_stale_seconds)
+
+    save_config({
+        "SIGNAL_MIN_GREEN": str(config.min_green),
+        "SIGNAL_MAX_GREEN": str(config.max_green),
+        "SIGNAL_YELLOW": str(config.yellow),
+        "SIGNAL_ALL_RED": str(config.all_red),
+        "ADAPTIVE_SECONDS_PER_VEHICLE": str(config.seconds_per_vehicle),
+        "ULTRASONIC_STALE_SECONDS": str(config.ultrasonic_stale_seconds),
+        "CAMERA_STALE_SECONDS": str(config.camera_stale_seconds),
+    })
+
+    return {
+        "success": True,
+        "message": "Signal timing saved and applied to live controller",
+        "timing": {
+            "min_green": config.min_green,
+            "max_green": config.max_green,
+            "yellow": config.yellow,
+            "all_red": config.all_red,
+            "seconds_per_vehicle": config.seconds_per_vehicle,
+            "ultrasonic_stale_seconds": config.ultrasonic_stale_seconds,
+            "camera_stale_seconds": config.camera_stale_seconds,
+        },
+    }

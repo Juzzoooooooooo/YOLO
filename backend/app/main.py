@@ -83,7 +83,7 @@ async def startup_event():
 
     # Apply any MCP23017 config saved in the database, overriding the .env defaults.
     try:
-        from app.core.hardware_config_store import get_mcp_config, get_pico_config
+        from app.core.hardware_config_store import get_mcp_config, get_pico_config, get_timing_config
         mcp_cfg = get_mcp_config(settings)
         signal_output.reconfigure(
             enabled=mcp_cfg["enabled"],
@@ -108,6 +108,20 @@ async def startup_event():
         logger.info(
             "Pico serial config restored from database: enabled=%s port=%s baud=%s",
             pico_cfg["enabled"], pico_cfg["port"], pico_cfg["baud_rate"],
+        )
+        timing_cfg = get_timing_config(settings)
+        traffic_controller.min_green_seconds = float(timing_cfg["min_green"])
+        traffic_controller.max_green_seconds = float(timing_cfg["max_green"])
+        traffic_controller.yellow_seconds = float(timing_cfg["yellow"])
+        traffic_controller.all_red_seconds = float(timing_cfg["all_red"])
+        traffic_controller.seconds_per_vehicle = float(timing_cfg["seconds_per_vehicle"])
+        traffic_controller.camera_stale_seconds = float(timing_cfg["camera_stale_seconds"])
+        traffic_controller.ultrasonic_stale_seconds = float(timing_cfg["ultrasonic_stale_seconds"])
+        logger.info(
+            "Signal timing restored from database: green=%s-%ss yellow=%ss all_red=%ss spv=%ss",
+            timing_cfg["min_green"], timing_cfg["max_green"],
+            timing_cfg["yellow"], timing_cfg["all_red"],
+            timing_cfg["seconds_per_vehicle"],
         )
     except Exception as e:
         logger.warning(f"Could not restore hardware config from database, using .env defaults: {e}")

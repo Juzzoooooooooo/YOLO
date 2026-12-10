@@ -87,6 +87,24 @@ export const hardwareAPI = {
     baud_rate: number
     presence_threshold_cm: number
   }) => api.post('/api/hardware/config/pico', config),
+  getTimingConfig: () => api.get<{
+    min_green: number
+    max_green: number
+    yellow: number
+    all_red: number
+    seconds_per_vehicle: number
+    ultrasonic_stale_seconds: number
+    camera_stale_seconds: number
+  }>('/api/hardware/config/timing'),
+  saveTimingConfig: (config: {
+    min_green: number
+    max_green: number
+    yellow: number
+    all_red: number
+    seconds_per_vehicle: number
+    ultrasonic_stale_seconds: number
+    camera_stale_seconds: number
+  }) => api.post('/api/hardware/config/timing', config),
 }
 
 // Persistent multi-camera monitoring

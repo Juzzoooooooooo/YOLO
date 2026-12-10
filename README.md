@@ -1,366 +1,215 @@
-# Traffic Control System Simulation for Municipality of Boac
+# Traffic Control System — Municipality of Boac
 
-## Project Overview
+Adaptive traffic signal controller built on a Raspberry Pi 4. Eight USB cameras feed real-time vehicle counts into an adaptive controller that drives eight 3-color traffic lights through two MCP23017 GPIO expanders. A Raspberry Pi Pico reads eight HC-SR04 ultrasonic sensors for stop-line presence confirmation.
 
-This is a web-based Traffic Control System Simulation developed as a thesis project for demonstrating how an adaptive traffic control system can monitor traffic conditions, estimate vehicle density, dynamically adjust traffic signal timing, and improve traffic flow in the Municipality of Boac.
+---
 
-**IMPORTANT:** This is a PROTOTYPE/SIMULATION system. It is NOT intended to directly control real public-road traffic. The application demonstrates how the proposed system would work in a controlled simulation environment.
+## Hardware
+
+| Component | Quantity | Role |
+|-----------|----------|------|
+| Raspberry Pi 4 Model B | 1 | Main controller, web server, YOLO inference |
+| Raspberry Pi Pico / Pico 2 | 1 | Ultrasonic sensor polling via USB serial |
+| MCP23017 GPIO Expander | 2 | 24 traffic-light outputs (0x20 and 0x21) |
+| HC-SR04 Ultrasonic Sensor | 8 | Stop-line vehicle presence |
+| 3-color Traffic Light Module | 8 | Red / Yellow / Green signal heads |
+| USB Webcam | 8 | Vehicle detection via YOLOv4-tiny |
+| 8-port Powered USB Hub | 1 | Webcam connectivity and power |
+
+---
+
+## Quick Start
+
+### Requirements
+
+- Python 3.9+
+- Node.js 18+
+
+### 1 — Backend
+
+```powershell
+cd backend
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Backend runs at **http://localhost:8000**
+
+### 2 — Frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Dashboard runs at **http://localhost:5173**
+
+### 3 — Login
+
+| Field | Value |
+|-------|-------|
+| Username | `admin` |
+| Password | `admin123` |
+
+Change the password after first login via the Settings page.
+
+---
+
+## Pico Firmware
+
+Flash `pico/main.py` to the Raspberry Pi Pico using Thonny:
+
+1. Hold **BOOTSEL** and connect the Pico via USB — it appears as a drive (`RPI-RP2`).
+2. In Thonny: **Run → Configure interpreter → MicroPython (Raspberry Pi Pico) → Install MicroPython**.
+3. Open `pico/main.py` and save it to the Pico as `main.py`.
+
+The Pico will automatically start sending ultrasonic readings over USB serial on every boot.
+
+---
+
+## Configuration
+
+All hardware settings are saved in the SQLite database and restored on every restart — no need to edit `.env` after the first setup.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `HARDWARE_ENABLED` | `False` | Enable physical hardware mode |
+| `MCP_OUTPUT_ENABLED` | `False` | Enable MCP23017 signal output |
+| `PICO_SERIAL_ENABLED` | `False` | Enable Pico USB serial reader |
+| `PICO_SERIAL_PORT` | `/dev/ttyACM0` | Pico serial port |
+| `DEMO_MODE` | `True` | Load sample data on startup |
+
+To enable hardware on the Raspberry Pi, set these in `backend/.env`:
+
+```env
+HARDWARE_ENABLED=True
+MCP_OUTPUT_ENABLED=True
+PICO_SERIAL_ENABLED=True
+PICO_SERIAL_PORT=/dev/ttyACM0
+```
+
+Or configure them directly from the Hardware page in the dashboard — settings are saved to the database automatically.
+
+---
 
 ## System Architecture
 
 ```
-┌───────────────────────┐
-│   WEB FRONTEND        │
-│   React + TypeScript  │
-└───────────┬───────────┘
-            │
-      REST / WebSocket
-            │
-┌───────────▼───────────┐
-│   FASTAPI BACKEND     │
-└───────────┬───────────┘
-            │
-┌───────────┼───────────┐
-│           │           │
-▼           ▼           ▼
-YOLO     Traffic    Simulation
-Engine   Control    Engine
-         Algorithm
-            │
-         ▼
-    Raspberry Pi
-    (Optional)
-            │
-         ▼
-    Database
-    SQLite
+USB Webcams (×8)
+    │
+    ▼
+Camera Workers (YOLOv4-tiny / background subtraction)
+    │  vehicle count per lane
+    ▼
+Adaptive Traffic Controller  ◄── Ultrasonic presence (Pico → USB serial)
+    │  signal phases
+    ▼
+SignalOutput (MCP23017 via I2C)
+    │
+    ▼
+Traffic Light Modules (×8)
 ```
 
-## Features
-
-### Core Features
-- **Traffic Simulation:** Visual browser-based traffic simulation with vehicles, intersections, and traffic signals
-- **Vehicle Detection:** YOLO-based vehicle detection from video uploads (MODE A)
-- **Manual Configuration:** Simulate traffic scenarios without camera/video input (MODE B)
-- **Adaptive Traffic Control:** Dynamic signal timing based on real-time traffic density
-- **Traffic Analytics:** Comprehensive traffic flow analysis and reporting
-- **Intersection Monitoring:** Monitor multiple Boac locations simultaneously
-- **Before/After Comparison:** Compare fixed-time vs. adaptive traffic control performance
-
-### Supported Locations
-1. Nepomuceno/Tabi Bridge
-2. Crossroad 1 – Paula Lim
-3. Crossroad 2 – Dalagita Hair Salon
-4. Crossroad 3 – Blue/Cream Building
-
-### Traffic Scenarios
-- Low Traffic
-- Moderate Traffic
-- High Traffic
-- Very High Traffic
-- Peak Hour
-- Custom
-
-## Technology Stack
-
-### Frontend
-- React 18
-- TypeScript
-- Vite
-- Tailwind CSS
-- Recharts (for analytics)
-- WebSocket (for real-time updates)
-
-### Backend
-- Python 3.9+
-- FastAPI
-- SQLAlchemy
-- SQLite (development) / PostgreSQL (production-ready)
-- WebSockets
-- Pydantic
-
-### Computer Vision
-- YOLO (YOLOv3/YOLOv4)
-- OpenCV
-- NumPy
-
-### Hardware Integration (Optional)
-- Raspberry Pi support (abstracted interface)
-- GPIO control for LED traffic lights
-
-## Installation
-
-### Prerequisites
-- Python 3.9 or higher
-- Node.js 18 or higher
-- npm or yarn
-
-### Backend Setup
-
-1. Navigate to the backend directory:
-```bash
-cd backend
-```
-
-2. Create a virtual environment:
-```bash
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
-
-3. Install dependencies:
-```bash
-pip install -r requirements.txt
-```
-
-4. Set up environment variables:
-```bash
-cp .env.example .env
-# Edit .env with your configuration
-```
-
-5. Initialize the database:
-```bash
-python -m app.core.init_db
-```
-
-6. Run the backend:
-```bash
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-### Frontend Setup
-
-1. Navigate to the frontend directory:
-```bash
-cd frontend
-```
-
-2. Install dependencies:
-```bash
-npm install
-```
-
-3. Set up environment variables:
-```bash
-cp .env.example .env
-# Edit .env with your configuration
-```
-
-4. Run the development server:
-```bash
-npm run dev
-```
-
-5. Open your browser to `http://localhost:5173`
-
-## Running the Application
-
-### Demo Mode (No YOLO/Camera Required)
-Perfect for thesis demonstrations when hardware is unavailable.
-
-1. Start the backend in demo mode:
-```bash
-cd backend
-python -m app.main --demo
-```
-
-2. Start the frontend:
-```bash
-cd frontend
-npm run dev
-```
-
-3. Navigate to Dashboard → Select a location and scenario → Start Simulation
-
-### YOLO Mode (Vehicle Detection)
-Requires YOLO model weights.
-
-1. Confirm the included YOLOv4-tiny files:
-```bash
-cd backend
-ls yolov4-tiny.weights yolov4-tiny.cfg coco.names
-```
-
-2. Start the backend:
-```bash
-cd backend
-uvicorn app.main:app --reload
-```
-
-3. Upload a traffic video in the Vehicle Detection page
-
-### Raspberry Pi Mode (Hardware Integration)
-Optional physical prototype.
-
-1. Configure Raspberry Pi connection in Settings
-2. Enable hardware mode
-3. The system will send signal commands to the Pi
-
-## API Documentation
-
-Once the backend is running, visit:
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
-
-## Key Endpoints
+The controller runs a demand-score state machine:
 
 ```
-GET  /api/intersections           # List all intersections
-GET  /api/scenarios                # List traffic scenarios
-POST /api/simulations              # Create simulation
-POST /api/simulations/{id}/start   # Start simulation
-POST /api/simulations/{id}/pause   # Pause simulation
-POST /api/simulations/{id}/reset   # Reset simulation
-GET  /api/simulations/{id}/metrics # Get real-time metrics
-POST /api/detection/upload         # Upload video for detection
-GET  /api/analytics                # Get analytics data
-POST /api/reports/export           # Export reports
-GET  /api/hardware/status          # Check hardware status
+score = (camera_count × 3) + (ultrasonic_present ? 5 : 0) + (waiting_seconds × 0.25)
+
+IDLE → GREEN (highest score lane) → YELLOW (3 s) → ALL_RED (2 s) → next lane
 ```
 
-## Usage Workflow
+Only one channel can be GREEN or YELLOW at a time. Any hardware output failure forces all channels to RED immediately.
 
-### Complete Demonstration
-
-1. **Open Dashboard** - View current system status
-2. **Select Location** - Choose Paula Lim, Tabi Bridge, etc.
-3. **Select Scenario** - Choose traffic scenario (High Traffic, Peak Hour, etc.)
-4. **Configure Parameters** - Adjust vehicle arrival rates, density thresholds
-5. **Start Simulation** - Begin traffic simulation
-6. **Monitor Real-time** - Watch vehicles move, signals change, metrics update
-7. **View Analytics** - Analyze traffic flow, waiting times, congestion
-8. **Compare Results** - See fixed-time vs. adaptive control performance
-9. **Generate Report** - Export simulation results
-
-## Traffic Density Classification
-
-Configurable thresholds (default):
-- **LOW:** 0-5 vehicles
-- **MODERATE:** 6-10 vehicles
-- **HIGH:** 11-20 vehicles
-- **VERY HIGH:** 21+ vehicles
-
-## Adaptive Traffic Control Algorithm
-
-The system adapts signal timing based on traffic conditions:
-
-- **LOW TRAFFIC:** Green = 20s, Yellow = 3s
-- **MODERATE TRAFFIC:** Green = 30s, Yellow = 3s
-- **HIGH TRAFFIC:** Green = 45s, Yellow = 3s
-- **VERY HIGH TRAFFIC:** Green = 60s, Yellow = 3s
-
-All parameters are configurable in Settings.
+---
 
 ## Project Structure
 
 ```
-traffic-control-system/
-├── frontend/              # React frontend
-│   ├── src/
-│   │   ├── components/    # Reusable components
-│   │   ├── pages/         # Page components
-│   │   ├── features/      # Feature modules
-│   │   ├── services/      # API services
-│   │   ├── types/         # TypeScript types
-│   │   └── utils/         # Utilities
-│   └── package.json
-├── backend/               # FastAPI backend
+YOLO/
+├── backend/
 │   ├── app/
-│   │   ├── api/          # API routes
-│   │   ├── core/         # Core config
-│   │   ├── models/       # Database models
-│   │   ├── schemas/      # Pydantic schemas
-│   │   ├── services/     # Business logic
-│   │   ├── simulation/   # Simulation engine
-│   │   ├── detection/    # YOLO detection
-│   │   └── hardware/     # Raspberry Pi interface
+│   │   ├── api/            # FastAPI route handlers
+│   │   ├── control/        # Adaptive traffic controller
+│   │   ├── core/           # Config, database, startup
+│   │   ├── detection/      # Camera workers, YOLO detector
+│   │   ├── hardware/       # MCP23017 output, Pico serial
+│   │   ├── models/         # SQLAlchemy database models
+│   │   ├── simulation/     # Traffic simulation engine
+│   │   └── main.py
+│   ├── yolov4-tiny.weights
+│   ├── yolov4-tiny.cfg
+│   ├── coco.names
 │   └── requirements.txt
-├── models/               # YOLO models
-├── data/                 # Sample data
-└── docs/                 # Documentation
+├── frontend/
+│   └── src/
+│       ├── components/     # Layout, camera cards
+│       ├── context/        # Auth context
+│       ├── pages/          # Dashboard, Analytics, Reports, Settings
+│       ├── services/       # Axios API client
+│       └── types/          # TypeScript interfaces
+├── pico/
+│   └── main.py             # MicroPython firmware for HC-SR04 sensors
+├── HARDWARE_PINOUT.md      # Full wiring reference
+└── README.md
 ```
 
-## Testing
+---
 
-### Backend Tests
-```bash
-cd backend
-pytest
+## Database
+
+SQLite — file located at `backend/traffic_control.db`.
+
+| Table | Contents |
+|-------|----------|
+| `admin_users` | Login credentials (hashed) |
+| `camera_assignments` | Saved camera → lane mappings |
+| `hardware_config` | Saved MCP23017 and Pico settings |
+| `intersections` | Intersection locations in Boac |
+| `scenarios` | Traffic density scenarios |
+| `simulation_runs` | Simulation results |
+| `traffic_measurements` | Per-second simulation metrics |
+
+View with **DB Browser for SQLite**: https://sqlitebrowser.org
+
+---
+
+## API
+
+Swagger UI: **http://localhost:8000/docs**
+
+Key endpoints:
+
+```
+POST /api/auth/login                      Login
+GET  /api/hardware/status                 Live channel and sensor status
+POST /api/hardware/config/mcp             Save MCP23017 config
+POST /api/hardware/config/pico            Save Pico serial config
+GET  /api/detection/cameras/status        Camera worker status
+POST /api/detection/cameras/{n}/start     Start a camera worker
+POST /api/detection/cameras/{n}/stop      Stop a camera worker
+POST /api/hardware/controller/start       Start adaptive controller
+POST /api/hardware/controller/stop        Stop adaptive controller (all red)
+GET  /api/analytics/summary               Traffic summary statistics
+GET  /api/analytics/comparison            Fixed vs adaptive comparison
 ```
 
-### Frontend Tests
-```bash
-cd frontend
-npm run test
-```
+---
 
-## Troubleshooting
+## Wiring Reference
 
-### YOLO Model Not Found
-- Ensure `yolov4-tiny.weights`, `yolov4-tiny.cfg`, and `coco.names` are in `backend/`
-- System will fall back to demo mode
+See **HARDWARE_PINOUT.md** for the complete pin assignment table including:
+- Raspberry Pi 4 → MCP23017 I2C connections
+- Pico GPIO → HC-SR04 sensor pairs (GP2–GP17)
+- MCP23017 → traffic light output mapping
+- ECHO voltage divider circuit for 5 V → 3.3 V protection
 
-### Database Connection Issues
-- Check if SQLite database is initialized
-- Run: `python -m app.core.init_db`
+---
 
-### Simulation Not Starting
-- Check browser console for errors
-- Verify backend WebSocket connection
-- Try demo mode first
+## Safety Notes
 
-### Raspberry Pi Not Connected
-- System works without Pi in simulation mode
-- Check hardware settings configuration
-- Verify Pi network connectivity
-
-## Thesis Demonstration Procedure
-
-1. **Preparation:**
-   - Start backend and frontend
-   - Verify demo mode works
-   - Load sample scenarios
-
-2. **Presentation:**
-   - Show dashboard overview
-   - Select Boac location
-   - Run simulation with different scenarios
-   - Demonstrate adaptive algorithm
-   - Show before/after comparison
-   - Generate report
-
-3. **Fallback:**
-   - Always have demo mode ready
-   - Pre-generate sample analytics
-   - Have screenshots as backup
-
-## Known Limitations
-
-- This is a simulation/prototype system
-- Results are based on simulation models, not real-world deployment
-- Hardware integration requires additional setup
-- YOLO requires pre-trained weights
-
-## Future Enhancements
-
-- Integration with real traffic cameras
-- Multi-intersection coordination
-- Machine learning-based prediction
-- Mobile application
-- Cloud deployment
-
-## License
-
-[Your License Here]
-
-## Contributors
-
-[Your Names Here]
-
-## Acknowledgments
-
-- Municipality of Boac
-- [Your Institution]
-- Drive.ai Dataset
-- YOLO developers
+- Keep `MCP_OUTPUT_ENABLED=False` until wiring is verified with a multimeter.
+- Install a 1 kΩ / 2 kΩ voltage divider on every HC-SR04 ECHO line before connecting to the Pico.
+- Use transistor or driver stages between MCP23017 outputs and traffic light modules.
+- Connect all grounds together (Pi, Pico, MCP23017, driver circuit, power supply).
+- Test one sensor and one traffic light before connecting all eight channels.

@@ -2,17 +2,22 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider, useAuth } from './context/AuthContext'
 import Layout from './components/Layout'
 import Login from './pages/Login'
+import ForceChangePassword from './pages/ForceChangePassword'
 import Dashboard from './pages/Dashboard'
 import Analytics from './pages/Analytics'
 import Reports from './pages/Reports'
 import Settings from './pages/Settings'
 
 const ProtectedRoutes = () => {
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, mustChangePassword } = useAuth()
   if (!isAuthenticated) return <Navigate to="/login" replace />
-  return (
-    <Layout />
-  )
+  if (mustChangePassword) return <ForceChangePassword />
+  return <Layout />
+}
+
+const LoginGate = () => {
+  const { isAuthenticated } = useAuth()
+  return isAuthenticated ? <Navigate to="/" replace /> : <Login />
 }
 
 function App() {
@@ -31,12 +36,6 @@ function App() {
       </Router>
     </AuthProvider>
   )
-}
-
-// Redirect to dashboard if already logged in
-const LoginGate = () => {
-  const { isAuthenticated } = useAuth()
-  return isAuthenticated ? <Navigate to="/" replace /> : <Login />
 }
 
 export default App

@@ -32,3 +32,6 @@ coverage/
 .DS_Store
 Thumbs.db
 
+
+# Auto-generated JWT secret
+.jwt_secret

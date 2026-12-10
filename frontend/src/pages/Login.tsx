@@ -40,7 +40,7 @@ const Login = () => {
             <TrafficCone className="w-8 h-8 text-indigo-400" />
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Traffic Control System</h1>
-          <p className="text-sm text-slate-500 mt-1">Municipality of Boac · Raspberry Pi 4</p>
+          <p className="text-sm text-slate-500 mt-1">Municipality of Boac · Adaptive Signal Controller</p>
         </div>
 
         {/* Card */}
@@ -113,7 +113,7 @@ const Login = () => {
         </div>
 
         <p className="text-center text-xs text-slate-700 mt-6">
-          Traffic Control System · Prototype v1.0
+          Traffic Control System · Municipality of Boac · v1.0
         </p>
       </div>
     </div>
