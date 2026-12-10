@@ -192,6 +192,7 @@ export interface AdaptiveControllerStatus {
 export interface ManagedCameraStatus {
   camera_index: number
   lane_id: number
+  label?: string | null
   status: string
   vehicle_count: number
   mode: string

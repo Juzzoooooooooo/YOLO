@@ -5,6 +5,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000
 
 const api = axios.create({
   baseURL: API_BASE_URL,
+  timeout: 10000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -64,20 +65,38 @@ export const hardwareAPI = {
   stopController: () => api.post('/api/hardware/controller/stop'),
   sendUltrasonic: (sensors: Array<{ channel: number; distance_cm: number | null; present?: boolean }>) =>
     api.post('/api/hardware/ultrasonic', { sensors }),
-  sendSignal: (direction: string, phase: string) => 
+  sendSignal: (direction: string, phase: string) =>
     api.post<{ success: boolean; message: string }>('/api/hardware/signal', null, {
       params: { direction, phase }
     }),
+  getConfig: () => api.get<{
+    mcp: { enabled: boolean; bus_number: number; first_address: string; second_address: string; active_high: boolean }
+    pico: { enabled: boolean; port: string; baud_rate: number; presence_threshold_cm: number }
+    persisted_keys: string[]
+  }>('/api/hardware/config'),
+  saveMcpConfig: (config: {
+    enabled: boolean
+    bus_number: number
+    first_address: number
+    second_address: number
+    active_high: boolean
+  }) => api.post('/api/hardware/config/mcp', config),
+  savePicoConfig: (config: {
+    enabled: boolean
+    port: string
+    baud_rate: number
+    presence_threshold_cm: number
+  }) => api.post('/api/hardware/config/pico', config),
 }
 
 // Persistent multi-camera monitoring
 export const detectionAPI = {
   status: () => api.get<CameraSystemStatus>('/api/detection/cameras/status'),
-  start: (cameraIndex: number, laneId: number) =>
+  start: (cameraIndex: number, laneId: number, label?: string) =>
     api.post<{ success: boolean; message: string; camera: ManagedCameraStatus }>(
       `/api/detection/cameras/${cameraIndex}/start`,
       null,
-      { params: { lane_id: laneId } },
+      { params: { lane_id: laneId, ...(label ? { label } : {}) } },
     ),
   stop: (cameraIndex: number) =>
     api.post<{ success: boolean; message: string }>(`/api/detection/cameras/${cameraIndex}/stop`),

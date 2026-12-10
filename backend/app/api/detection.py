@@ -28,10 +28,12 @@ async def cameras_status():
 
 
 @router.post("/cameras/{camera_index}/start")
-async def start_managed_camera(camera_index: int, lane_id: int):
+async def start_managed_camera(camera_index: int, lane_id: int, label: str = None):
     """Start one camera worker and feed its count into one lane."""
     try:
         camera = camera_manager.start(camera_index, lane_id)
+        # Save the assignment so it survives a backend restart.
+        camera_manager.persist_assignment(camera_index, lane_id, label)
         return {
             "success": True,
             "message": f"Camera {camera_index} is monitoring lane {lane_id}",
@@ -47,6 +49,8 @@ async def start_managed_camera(camera_index: int, lane_id: int):
 async def stop_managed_camera(camera_index: int):
     """Stop one persistent camera worker."""
     stopped = camera_manager.stop(camera_index)
+    # Mark the assignment inactive so it is not restored on the next restart.
+    camera_manager.delete_assignment(camera_index)
     return {
         "success": stopped,
         "message": (
@@ -61,6 +65,18 @@ async def stop_managed_camera(camera_index: int):
 async def stop_all_cameras():
     """Stop every active camera worker."""
     camera_manager.stop_all()
+    # Deactivate all saved assignments.
+    try:
+        from app.core.database import SessionLocal
+        from app.models.camera_assignment import CameraAssignment
+        db = SessionLocal()
+        try:
+            db.query(CameraAssignment).update({"active": False})
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        logger.exception("Could not deactivate all camera assignments in database")
     return {"success": True, "message": "All cameras stopped"}
 
 

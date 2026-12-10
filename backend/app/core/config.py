@@ -22,7 +22,6 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./traffic_control.db"
     
     # YOLO Configuration
-    YOLO_MODEL_PATH: str = "yolov4-tiny.weights"
     YOLO_WEIGHTS_PATH: str = "yolov4-tiny.weights"
     YOLO_CONFIG_PATH: str = "yolov4-tiny.cfg"
     YOLO_CLASSES_PATH: str = "coco.names"
@@ -55,6 +54,7 @@ class Settings(BaseSettings):
     HARDWARE_PORT: int = 5000
     ADAPTIVE_CONTROLLER_AUTOSTART: bool = True
     ADAPTIVE_SECONDS_PER_VEHICLE: float = 2.0
+    CHANNEL_COUNT: int = 8  # 8 sensors and 8 traffic lights
 
     # MCP23017 physical output (disabled until driver circuitry is verified)
     MCP_OUTPUT_ENABLED: bool = False
@@ -72,7 +72,7 @@ class Settings(BaseSettings):
 
     # Multi-camera monitoring
     CAMERA_MAX_ACTIVE: int = 8
-    CAMERA_PROCESS_FPS: float = 5.0
+    CAMERA_PROCESS_FPS: float = 15.0
     CAMERA_STALE_SECONDS: float = 5.0
     
     # CORS

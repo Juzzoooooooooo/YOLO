@@ -99,8 +99,12 @@ const CameraMonitorCard = ({ camera, onStop }: Props) => {
 
       <div className="flex items-center justify-between gap-4 p-4">
         <div>
-          <h3 className="font-semibold text-white">Camera {camera.camera_index}</h3>
-          <p className="mt-0.5 text-sm text-primary-400">Feeds adaptive lane {camera.lane_id}</p>
+          <h3 className="font-semibold text-white">
+            {camera.label ? camera.label : `Camera ${camera.camera_index}`}
+          </h3>
+          <p className="mt-0.5 text-sm text-slate-400">
+            Camera {camera.camera_index} · Feeds adaptive lane {camera.lane_id}
+          </p>
           {error && <p className="mt-1 text-xs text-amber-400">{error}</p>}
         </div>
         <button

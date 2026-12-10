@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.database import init_db
 from app.core.live_system import camera_manager, pico_reader, signal_output, traffic_controller
 from app.api import intersections, scenarios, simulations, analytics, hardware, detection
+from app.api.auth import router as auth_router, ensure_admin_exists
 
 # Configure logging
 logging.basicConfig(
@@ -46,6 +47,7 @@ app.include_router(simulations.router, prefix="/api/simulations", tags=["Simulat
 app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])
 app.include_router(hardware.router, prefix="/api/hardware", tags=["Hardware"])
 app.include_router(detection.router, prefix="/api/detection", tags=["Detection"])
+app.include_router(auth_router, prefix="/api/auth", tags=["Auth"])
 
 
 @app.on_event("startup")
@@ -58,6 +60,7 @@ async def startup_event():
     # Initialize database
     try:
         init_db()
+        ensure_admin_exists()
         logger.info("Database initialized successfully")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
@@ -72,6 +75,43 @@ async def startup_event():
             logger.error(f"Failed to load sample data: {e}")
 
     # Initialize fail-safe physical output before adaptive decisions begin.
+    # When HARDWARE_ENABLED is False (simulation / demo mode) signal_output.initialize()
+    # is a no-op and will not raise, so output_ready stays True and the adaptive
+    # controller still runs — it just drives the in-memory signal state rather than
+    # physical GPIO pins. This is intentional: the controller's demand-scoring and
+    # phase sequencing are exercised even without attached hardware.
+
+    # Apply any MCP23017 config saved in the database, overriding the .env defaults.
+    try:
+        from app.core.hardware_config_store import get_mcp_config, get_pico_config
+        mcp_cfg = get_mcp_config(settings)
+        signal_output.reconfigure(
+            enabled=mcp_cfg["enabled"],
+            bus_number=mcp_cfg["bus_number"],
+            first_address=mcp_cfg["first_address"],
+            second_address=mcp_cfg["second_address"],
+            active_high=mcp_cfg["active_high"],
+        )
+        logger.info(
+            "MCP23017 config restored from database: enabled=%s bus=%s 0x%02X/0x%02X active_high=%s",
+            mcp_cfg["enabled"], mcp_cfg["bus_number"],
+            mcp_cfg["first_address"], mcp_cfg["second_address"],
+            mcp_cfg["active_high"],
+        )
+        pico_cfg = get_pico_config(settings)
+        pico_reader.reconfigure(
+            enabled=pico_cfg["enabled"],
+            port=pico_cfg["port"],
+            baud_rate=pico_cfg["baud_rate"],
+            presence_threshold_cm=pico_cfg["presence_threshold_cm"],
+        )
+        logger.info(
+            "Pico serial config restored from database: enabled=%s port=%s baud=%s",
+            pico_cfg["enabled"], pico_cfg["port"], pico_cfg["baud_rate"],
+        )
+    except Exception as e:
+        logger.warning(f"Could not restore hardware config from database, using .env defaults: {e}")
+
     output_ready = True
     try:
         signal_output.initialize()
@@ -89,10 +129,41 @@ async def startup_event():
     if settings.PICO_SERIAL_ENABLED:
         logger.info(f"Pico telemetry reader started on {settings.PICO_SERIAL_PORT}")
 
+    # Restore camera-to-lane assignments saved before the last shutdown.
+    restored = camera_manager.restore_assignments()
+    if restored:
+        logger.info(f"Restored {restored} saved camera assignment(s)")
+
+    # Auto-start cameras one at a time (Windows MSMF locks the camera device
+    # if multiple threads call VideoCapture simultaneously, causing all to fail).
+    # Cameras not physically present are skipped silently.
+    def _auto_start_cameras() -> None:
+        import threading
+        for camera_index in range(settings.CAMERA_MAX_ACTIVE):
+            if camera_manager.get_worker(camera_index) is not None:
+                continue  # already restored from saved assignment
+            lane_id = camera_index + 1
+            try:
+                camera_manager.start(camera_index, lane_id)
+                worker = camera_manager.get_worker(camera_index)
+                if worker and worker.running:
+                    camera_manager.persist_assignment(camera_index, lane_id)
+                    logger.info(f"Auto-started camera {camera_index} → lane {lane_id}")
+                else:
+                    camera_manager.stop(camera_index)
+            except Exception:
+                pass  # No camera at this index — skip silently
+
+    # Run in a background thread so startup doesn't block the HTTP server.
+    import threading
+    threading.Thread(target=_auto_start_cameras, name="camera-auto-start", daemon=True).start()
+
 
 @app.on_event("shutdown")
 async def shutdown_event():
     """Cleanup on shutdown"""
+    # Persist current assignments before stopping workers so they can be
+    # restored on the next startup. Workers are stopped after saving.
     camera_manager.stop_all()
     pico_reader.stop()
     traffic_controller.shutdown()

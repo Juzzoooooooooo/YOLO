@@ -18,17 +18,17 @@ router = APIRouter()
 
 
 class UltrasonicReading(BaseModel):
-    channel: int = Field(ge=1, le=10)
+    channel: int = Field(ge=1, le=8)
     distance_cm: Optional[float] = Field(default=None, ge=0)
     present: Optional[bool] = None
 
 
 class UltrasonicPayload(BaseModel):
-    sensors: list[UltrasonicReading] = Field(min_length=1, max_length=10)
+    sensors: list[UltrasonicReading] = Field(min_length=1, max_length=8)
 
 
 def _mcp_pin_names(channel_number: int) -> str:
-    local_light = channel_number if channel_number <= 5 else channel_number - 5
+    local_light = channel_number if channel_number <= 4 else channel_number - 4
     output_start = (local_light - 1) * 3
     output_names = []
     for output in range(output_start, output_start + 3):
@@ -68,14 +68,14 @@ def _component_inventory(controller: dict, cameras: dict, pico: dict, output: di
             "quantity": 2,
             "interface": "I2C at 0x20 and 0x21",
             "status": "online" if output["connected"] else "configured",
-            "detail": "Thirty outputs are assigned to ten signal modules; two outputs remain spare.",
+            "detail": "Twenty-four outputs are assigned to eight signal modules; eight outputs remain spare.",
         },
         {
             "id": "ultrasonic-sensors",
             "name": "HC-SR04 Ultrasonic Sensors",
             "role": "Stop-line presence and camera fallback",
-            "quantity": 10,
-            "interface": "Pico GPIO GP2-GP21",
+            "quantity": 8,
+            "interface": "Pico GPIO GP2-GP17",
             "status": "online" if ultrasonic_live else "awaiting_telemetry",
             "detail": "Confirms waiting vehicles, green extension and lane-clear events.",
         },
@@ -83,8 +83,8 @@ def _component_inventory(controller: dict, cameras: dict, pico: dict, output: di
             "id": "traffic-lights",
             "name": "3-color Traffic Light Modules",
             "role": "Centrally coordinated signal heads",
-            "quantity": 10,
-            "interface": "30 MCP23017 output channels",
+            "quantity": 8,
+            "interface": "24 MCP23017 output channels",
             "status": "online" if output["connected"] else "virtual",
             "detail": "The controller enforces green, yellow and all-red transitions across all channels.",
         },
@@ -130,7 +130,7 @@ def get_hardware_status():
     }
     channels = []
 
-    for channel_number in range(1, 11):
+    for channel_number in range(1, 9):
         live = live_channels[channel_number]
         gpio_offset = 2 + ((channel_number - 1) * 2)
         expander_number = 1 if channel_number <= 5 else 2
@@ -172,9 +172,9 @@ def get_hardware_status():
         "mode": "hardware" if settings.HARDWARE_ENABLED else "simulation",
         "components": _component_inventory(controller, cameras, pico, output),
         "capacity": {
-            "sensor_channels": 10,
-            "traffic_lights": 10,
-            "signal_outputs_used": 30,
+            "sensor_channels": 8,
+            "traffic_lights": 8,
+            "signal_outputs_used": 24,
             "signal_outputs_available": 32,
             "usb_hub_ports": settings.CAMERA_MAX_ACTIVE,
         },
@@ -256,4 +256,124 @@ def send_signal_command(direction: str, phase: str):
         ),
         "requested_direction": direction,
         "requested_phase": phase,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Hardware configuration persistence
+# ---------------------------------------------------------------------------
+
+class McpConfigUpdate(BaseModel):
+    enabled: bool
+    bus_number: int = Field(ge=0, le=5)
+    first_address: int = Field(ge=0x20, le=0x27)
+    second_address: int = Field(ge=0x20, le=0x27)
+    active_high: bool
+
+
+class PicoConfigUpdate(BaseModel):
+    enabled: bool
+    port: str
+    baud_rate: int = Field(ge=1200, le=921600)
+    presence_threshold_cm: float = Field(ge=1.0, le=400.0)
+
+
+@router.get("/config")
+def get_hardware_config():
+    """Return the currently active hardware configuration."""
+    from app.core.hardware_config_store import load_config
+    stored = load_config()
+    output_st = signal_output.status()
+    pico_st = pico_reader.status()
+    return {
+        "mcp": {
+            "enabled": output_st["enabled"],
+            "bus_number": output_st["bus_number"],
+            "first_address": output_st["addresses"][0] if output_st["addresses"] else "0x20",
+            "second_address": output_st["addresses"][1] if len(output_st["addresses"]) > 1 else "0x21",
+            "active_high": output_st["active_high"],
+        },
+        "pico": {
+            "enabled": pico_st["enabled"],
+            "port": pico_st["port"],
+            "baud_rate": pico_st["baud_rate"],
+            "presence_threshold_cm": pico_st["presence_threshold_cm"],
+        },
+        "persisted_keys": list(stored.keys()),
+    }
+
+
+@router.post("/config/mcp")
+def save_mcp_config(config: McpConfigUpdate):
+    """
+    Persist MCP23017 settings to the database and apply them immediately.
+    The controller is stopped, the output is reconfigured, then restarted.
+    """
+    from app.core.hardware_config_store import save_config
+
+    # Stop adaptive decisions before changing output hardware.
+    traffic_controller.stop("MCP23017 reconfiguration in progress")
+
+    signal_output.reconfigure(
+        enabled=config.enabled,
+        bus_number=config.bus_number,
+        first_address=config.first_address,
+        second_address=config.second_address,
+        active_high=config.active_high,
+    )
+
+    output_ready = True
+    try:
+        signal_output.initialize()
+    except Exception as exc:
+        output_ready = False
+        raise HTTPException(
+            status_code=503,
+            detail=f"MCP23017 initialization failed: {exc}",
+        ) from exc
+
+    save_config({
+        "MCP_OUTPUT_ENABLED": str(config.enabled),
+        "MCP_I2C_BUS": str(config.bus_number),
+        "MCP_FIRST_ADDRESS": hex(config.first_address),
+        "MCP_SECOND_ADDRESS": hex(config.second_address),
+        "MCP_ACTIVE_HIGH": str(config.active_high),
+    })
+
+    if output_ready:
+        traffic_controller.start()
+
+    return {
+        "success": True,
+        "message": "MCP23017 configuration saved and applied",
+        "output": signal_output.status(),
+        "controller": traffic_controller.snapshot(),
+    }
+
+
+@router.post("/config/pico")
+def save_pico_config(config: PicoConfigUpdate):
+    """
+    Persist Pico serial settings to the database and apply them immediately.
+    """
+    from app.core.hardware_config_store import save_config
+
+    pico_reader.reconfigure(
+        enabled=config.enabled,
+        port=config.port,
+        baud_rate=config.baud_rate,
+        presence_threshold_cm=config.presence_threshold_cm,
+    )
+
+    save_config({
+        "PICO_SERIAL_ENABLED": str(config.enabled),
+        "PICO_SERIAL_PORT": config.port,
+        "PICO_BAUD_RATE": str(config.baud_rate),
+        "ULTRASONIC_PRESENCE_THRESHOLD_CM": str(config.presence_threshold_cm),
+    })
+
+    return {
+        "success": True,
+        "message": "Pico serial configuration saved and applied",
+        "pico": pico_reader.status(),
     }

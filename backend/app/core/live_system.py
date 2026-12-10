@@ -16,7 +16,7 @@ signal_output = SignalOutput(
 )
 
 traffic_controller = AdaptiveTrafficController(
-    channel_count=10,
+    channel_count=8,
     min_green_seconds=settings.SIGNAL_MIN_GREEN,
     max_green_seconds=settings.SIGNAL_MAX_GREEN,
     yellow_seconds=settings.SIGNAL_YELLOW,

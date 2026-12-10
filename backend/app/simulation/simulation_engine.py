@@ -263,15 +263,19 @@ class SimulationEngine:
         self.current_phase_index = (self.current_phase_index + 1) % len(self.phase_sequence)
         next_phase = self.phase_sequence[self.current_phase_index]
         
-        # Apply phase
+        # Apply phase — always set both directions explicitly to prevent stale state.
         if next_phase["direction"] == "north_south":
             self.current_signal_ns = next_phase["phase"]
-            if next_phase["phase"] == "RED":
-                self.current_signal_ew = "RED"  # Maintain RED during NS transition
+            # Opposing direction must be RED whenever NS is GREEN or YELLOW.
+            if next_phase["phase"] in ("GREEN", "YELLOW"):
+                self.current_signal_ew = "RED"
+            # If NS is now RED (end of NS turn) leave EW as RED until the
+            # all-red clearance phase passes and EW GREEN begins.
         elif next_phase["direction"] == "east_west":
             self.current_signal_ew = next_phase["phase"]
-            if next_phase["phase"] == "RED":
-                self.current_signal_ns = "RED"  # Maintain RED during EW transition
+            # Opposing direction must be RED whenever EW is GREEN or YELLOW.
+            if next_phase["phase"] in ("GREEN", "YELLOW"):
+                self.current_signal_ns = "RED"
         elif next_phase["direction"] == "all":
             self.current_signal_ns = "RED"
             self.current_signal_ew = "RED"

@@ -8,6 +8,7 @@ import {
   Play,
   Radio,
   RefreshCw,
+  Save,
   StopCircle,
   Usb,
   Zap,
@@ -32,6 +33,23 @@ const Hardware = () => {
   const [usingLocalProfile, setUsingLocalProfile] = useState(false)
   const [controllerAction, setControllerAction] = useState(false)
 
+  // MCP23017 config form state
+  const [mcpEnabled, setMcpEnabled] = useState(false)
+  const [mcpBus, setMcpBus] = useState(1)
+  const [mcpAddr1, setMcpAddr1] = useState('0x20')
+  const [mcpAddr2, setMcpAddr2] = useState('0x21')
+  const [mcpActiveHigh, setMcpActiveHigh] = useState(true)
+  const [mcpSaving, setMcpSaving] = useState(false)
+  const [mcpMessage, setMcpMessage] = useState<{ ok: boolean; text: string } | null>(null)
+
+  // Pico serial config form state
+  const [picoEnabled, setPicoEnabled] = useState(false)
+  const [picoPort, setPicoPort] = useState('/dev/ttyACM0')
+  const [picoBaud, setPicoBaud] = useState(115200)
+  const [picoThreshold, setPicoThreshold] = useState(35.0)
+  const [picoSaving, setPicoSaving] = useState(false)
+  const [picoMessage, setPicoMessage] = useState<{ ok: boolean; text: string } | null>(null)
+
   const loadHardware = async (silent = false) => {
     if (!silent) setRefreshing(true)
     try {
@@ -47,11 +65,71 @@ const Hardware = () => {
     }
   }
 
+  const loadConfig = async () => {
+    try {
+      const response = await hardwareAPI.getConfig()
+      const { mcp, pico } = response.data
+      setMcpEnabled(mcp.enabled)
+      setMcpBus(mcp.bus_number)
+      setMcpAddr1(mcp.first_address)
+      setMcpAddr2(mcp.second_address)
+      setMcpActiveHigh(mcp.active_high)
+      setPicoEnabled(pico.enabled)
+      setPicoPort(pico.port)
+      setPicoBaud(pico.baud_rate)
+      setPicoThreshold(pico.presence_threshold_cm)
+    } catch (error) {
+      console.error('Could not load hardware config:', error)
+    }
+  }
+
   useEffect(() => {
     void loadHardware()
+    void loadConfig()
     const interval = window.setInterval(() => void loadHardware(true), 1000)
     return () => window.clearInterval(interval)
   }, [])
+
+  const saveMcpConfig = async () => {
+    setMcpSaving(true)
+    setMcpMessage(null)
+    try {
+      await hardwareAPI.saveMcpConfig({
+        enabled: mcpEnabled,
+        bus_number: mcpBus,
+        first_address: parseInt(mcpAddr1, 16),
+        second_address: parseInt(mcpAddr2, 16),
+        active_high: mcpActiveHigh,
+      })
+      setMcpMessage({ ok: true, text: 'MCP23017 configuration saved and applied.' })
+      await loadHardware(true)
+    } catch (error: any) {
+      const detail = error?.response?.data?.detail ?? 'Failed to save MCP23017 configuration.'
+      setMcpMessage({ ok: false, text: detail })
+    } finally {
+      setMcpSaving(false)
+    }
+  }
+
+  const savePicoConfig = async () => {
+    setPicoSaving(true)
+    setPicoMessage(null)
+    try {
+      await hardwareAPI.savePicoConfig({
+        enabled: picoEnabled,
+        port: picoPort,
+        baud_rate: picoBaud,
+        presence_threshold_cm: picoThreshold,
+      })
+      setPicoMessage({ ok: true, text: 'Pico serial configuration saved and applied.' })
+      await loadHardware(true)
+    } catch (error: any) {
+      const detail = error?.response?.data?.detail ?? 'Failed to save Pico configuration.'
+      setPicoMessage({ ok: false, text: detail })
+    } finally {
+      setPicoSaving(false)
+    }
+  }
 
   const toggleController = async () => {
     setControllerAction(true)
@@ -194,6 +272,104 @@ const Hardware = () => {
             </div>
           )
         })}
+      </div>
+
+      {/* Hardware configuration forms */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+
+        {/* MCP23017 config */}
+        <section className="rounded-xl border border-slate-700 bg-slate-800">
+          <div className="border-b border-slate-700 px-5 py-4">
+            <h3 className="font-semibold text-white">MCP23017 Signal Output</h3>
+            <p className="mt-1 text-sm text-slate-400">
+              Saved to the database — restored automatically on every restart. No need to edit <code className="text-xs text-slate-300">.env</code>.
+            </p>
+          </div>
+          <div className="p-5 space-y-4">
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" checked={mcpEnabled} onChange={e => setMcpEnabled(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-900 accent-primary-500" />
+              <span className="text-sm text-slate-300">Enable physical MCP23017 output</span>
+            </label>
+            <div className="grid grid-cols-2 gap-4">
+              <label className="text-sm text-slate-400">
+                I²C bus number
+                <input type="number" min={0} max={5} value={mcpBus}
+                  onChange={e => setMcpBus(Number(e.target.value))}
+                  className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white outline-none focus:border-primary-500" />
+              </label>
+              <label className="text-sm text-slate-400">
+                Active high
+                <select value={mcpActiveHigh ? 'true' : 'false'} onChange={e => setMcpActiveHigh(e.target.value === 'true')}
+                  className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white outline-none focus:border-primary-500">
+                  <option value="true">Yes (active high)</option>
+                  <option value="false">No (active low)</option>
+                </select>
+              </label>
+              <label className="text-sm text-slate-400">
+                First expander address
+                <input type="text" value={mcpAddr1} onChange={e => setMcpAddr1(e.target.value)} placeholder="0x20"
+                  className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white outline-none focus:border-primary-500" />
+              </label>
+              <label className="text-sm text-slate-400">
+                Second expander address
+                <input type="text" value={mcpAddr2} onChange={e => setMcpAddr2(e.target.value)} placeholder="0x21"
+                  className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white outline-none focus:border-primary-500" />
+              </label>
+            </div>
+            {mcpMessage && (
+              <p className={`text-sm ${mcpMessage.ok ? 'text-green-400' : 'text-red-400'}`}>{mcpMessage.text}</p>
+            )}
+            <button type="button" onClick={() => void saveMcpConfig()} disabled={mcpSaving || usingLocalProfile}
+              className="flex items-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-700 disabled:opacity-50">
+              <Save className="h-4 w-4" />
+              {mcpSaving ? 'Saving…' : 'Save & apply'}
+            </button>
+          </div>
+        </section>
+
+        {/* Pico serial config */}
+        <section className="rounded-xl border border-slate-700 bg-slate-800">
+          <div className="border-b border-slate-700 px-5 py-4">
+            <h3 className="font-semibold text-white">Pico Ultrasonic Telemetry</h3>
+            <p className="mt-1 text-sm text-slate-400">
+              Saved to the database — restored automatically on every restart. No need to edit <code className="text-xs text-slate-300">.env</code>.
+            </p>
+          </div>
+          <div className="p-5 space-y-4">
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" checked={picoEnabled} onChange={e => setPicoEnabled(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-900 accent-primary-500" />
+              <span className="text-sm text-slate-300">Enable Pico USB serial reader</span>
+            </label>
+            <div className="grid grid-cols-2 gap-4">
+              <label className="text-sm text-slate-400 col-span-2">
+                Serial port
+                <input type="text" value={picoPort} onChange={e => setPicoPort(e.target.value)} placeholder="/dev/ttyACM0"
+                  className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white outline-none focus:border-primary-500" />
+              </label>
+              <label className="text-sm text-slate-400">
+                Baud rate
+                <input type="number" value={picoBaud} onChange={e => setPicoBaud(Number(e.target.value))}
+                  className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white outline-none focus:border-primary-500" />
+              </label>
+              <label className="text-sm text-slate-400">
+                Presence threshold (cm)
+                <input type="number" min={1} max={400} step={0.5} value={picoThreshold}
+                  onChange={e => setPicoThreshold(Number(e.target.value))}
+                  className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-white outline-none focus:border-primary-500" />
+              </label>
+            </div>
+            {picoMessage && (
+              <p className={`text-sm ${picoMessage.ok ? 'text-green-400' : 'text-red-400'}`}>{picoMessage.text}</p>
+            )}
+            <button type="button" onClick={() => void savePicoConfig()} disabled={picoSaving || usingLocalProfile}
+              className="flex items-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-700 disabled:opacity-50">
+              <Save className="h-4 w-4" />
+              {picoSaving ? 'Saving…' : 'Save & apply'}
+            </button>
+          </div>
+        </section>
       </div>
 
       <section className="rounded-xl border border-slate-700 bg-slate-800">

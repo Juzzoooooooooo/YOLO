@@ -1,7 +1,7 @@
 import type { HardwareStatus } from '../types'
 
 const getMcpPins = (channel: number) => {
-  const localLight = channel <= 5 ? channel : channel - 5
+  const localLight = channel <= 4 ? channel : channel - 4
   const outputStart = (localLight - 1) * 3
 
   return Array.from({ length: 3 }, (_, offset) => {
@@ -10,10 +10,10 @@ const getMcpPins = (channel: number) => {
   }).join(' / ')
 }
 
-const defaultChannels = Array.from({ length: 10 }, (_, index) => {
+const defaultChannels = Array.from({ length: 8 }, (_, index) => {
   const channel = index + 1
   const gpioOffset = 2 + index * 2
-  const expanderNumber = channel <= 5 ? 1 : 2
+  const expanderNumber = channel <= 4 ? 1 : 2
 
   return {
     channel,
@@ -59,7 +59,7 @@ export const defaultHardwareStatus: HardwareStatus = {
       quantity: 1,
       interface: 'USB serial to Pi 4',
       status: 'configured',
-      detail: 'Polls ten HC-SR04 sensors without blocking the main controller.',
+      detail: 'Polls eight HC-SR04 sensors without blocking the main controller.',
     },
     {
       id: 'gpio-expanders',
@@ -68,14 +68,14 @@ export const defaultHardwareStatus: HardwareStatus = {
       quantity: 2,
       interface: 'I2C at 0x20 and 0x21',
       status: 'configured',
-      detail: 'Thirty outputs are assigned to ten red/yellow/green modules; two outputs remain spare.',
+      detail: 'Twenty-four outputs are assigned to eight red/yellow/green modules; eight outputs remain spare.',
     },
     {
       id: 'ultrasonic-sensors',
       name: 'HC-SR04 Ultrasonic Sensors',
       role: 'Lane occupancy detection',
-      quantity: 10,
-      interface: 'Pico GPIO GP2-GP21',
+      quantity: 8,
+      interface: 'Pico GPIO GP2-GP17',
       status: 'configured',
       detail: 'One sensor is paired with each traffic-light channel.',
     },
@@ -83,10 +83,10 @@ export const defaultHardwareStatus: HardwareStatus = {
       id: 'traffic-lights',
       name: '3-color Traffic Light Modules',
       role: 'Physical signal heads',
-      quantity: 10,
-      interface: '30 MCP23017 output channels',
+      quantity: 8,
+      interface: '24 MCP23017 output channels',
       status: 'configured',
-      detail: 'Five modules are assigned to each MCP23017.',
+      detail: 'Four modules are assigned to each MCP23017.',
     },
     {
       id: 'webcams',
@@ -117,9 +117,9 @@ export const defaultHardwareStatus: HardwareStatus = {
     },
   ],
   capacity: {
-    sensor_channels: 10,
-    traffic_lights: 10,
-    signal_outputs_used: 30,
+    sensor_channels: 8,
+    traffic_lights: 8,
+    signal_outputs_used: 24,
     signal_outputs_available: 32,
     usb_hub_ports: 8,
   },

@@ -1,26 +1,103 @@
 import { useEffect, useState } from 'react'
 import { Activity, AlertTriangle, Camera, Cpu, Navigation, Radio } from 'lucide-react'
-import { simulationsAPI, analyticsAPI, hardwareAPI } from '../services/api'
-import type { Simulation, AnalyticsSummary } from '../types'
+import { simulationsAPI, analyticsAPI, hardwareAPI, detectionAPI, createCameraWebSocket } from '../services/api'
+import type { Simulation, AnalyticsSummary, ManagedCameraStatus } from '../types'
 import { defaultHardwareStatus } from '../data/hardwareProfile'
+
+// ---------------------------------------------------------------------------
+// Compact live camera tile (dashboard only — no stop button)
+// ---------------------------------------------------------------------------
+const CameraTile = ({ camera }: { camera: ManagedCameraStatus }) => {
+  const [frame, setFrame] = useState<string | null>(null)
+  const [count, setCount] = useState(camera.vehicle_count)
+  const [live, setLive] = useState(false)
+
+  useEffect(() => {
+    const socket = createCameraWebSocket(camera.camera_index)
+    socket.onopen = () => setLive(true)
+    socket.onmessage = (event) => {
+      const msg = JSON.parse(event.data as string)
+      if (msg.frame) setFrame(`data:image/jpeg;base64,${msg.frame}`)
+      if (typeof msg.vehicle_count === 'number') setCount(msg.vehicle_count)
+    }
+    socket.onerror = () => setLive(false)
+    socket.onclose = () => setLive(false)
+    return () => socket.close()
+  }, [camera.camera_index])
+
+  return (
+    <div className="relative overflow-hidden rounded-lg bg-black aspect-video border border-slate-700">
+      {frame ? (
+        <img src={frame} alt={`cam${camera.camera_index}`} className="h-full w-full object-cover" />
+      ) : (
+        <div className="flex h-full items-center justify-center text-slate-600">
+          <Camera className="h-6 w-6" />
+        </div>
+      )}
+
+      {/* LIVE badge */}
+      <div className={`absolute left-2 top-2 flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold text-white ${live ? 'bg-red-600' : 'bg-slate-700'}`}>
+        <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-white animate-pulse' : 'bg-slate-400'}`} />
+        {live ? 'LIVE' : 'OFF'}
+      </div>
+
+      {/* Vehicle count */}
+      <div className="absolute bottom-2 right-2 rounded bg-slate-950/80 px-2 py-1 text-xs text-white backdrop-blur">
+        🚗 {count}
+      </div>
+
+      {/* Label */}
+      <div className="absolute bottom-2 left-2 rounded bg-slate-950/80 px-2 py-1 text-xs text-slate-300 backdrop-blur max-w-[60%] truncate">
+        {camera.label ?? `Cam ${camera.camera_index}`} · Lane {camera.lane_id}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Placeholder tile for cameras that are not yet active
+// ---------------------------------------------------------------------------
+const InactiveTile = ({ index }: { index: number }) => (
+  <div className="relative overflow-hidden rounded-lg bg-slate-900 aspect-video border border-slate-700/50 flex flex-col items-center justify-center gap-1 text-slate-600">
+    <Camera className="h-6 w-6" />
+    <span className="text-xs">Camera {index}</span>
+    <span className="text-xs">Not active</span>
+  </div>
+)
 
 const Dashboard = () => {
   const [recentSimulations, setRecentSimulations] = useState<Simulation[]>([])
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null)
   const [hardware, setHardware] = useState(defaultHardwareStatus)
   const [loading, setLoading] = useState(true)
+  const [hardwareError, setHardwareError] = useState(false)
+  const [cameras, setCameras] = useState<ManagedCameraStatus[]>([])
 
   useEffect(() => {
-    void loadDashboardData()
-    void loadHardwareStatus()
+    void Promise.all([loadDashboardData(), loadHardwareStatus()])
+    // Poll camera list every 3 s so the grid reflects start/stop changes
+    void loadCameras()
+    const interval = window.setInterval(() => void loadCameras(), 3000)
+    return () => window.clearInterval(interval)
   }, [])
+
+  const loadCameras = async () => {
+    try {
+      const res = await detectionAPI.status()
+      setCameras(res.data.cameras)
+    } catch {
+      // silent — camera grid just stays as-is
+    }
+  }
 
   const loadHardwareStatus = async () => {
     try {
       const response = await hardwareAPI.status()
       setHardware(response.data)
+      setHardwareError(false)
     } catch (error) {
       console.error('Error loading hardware status:', error)
+      setHardwareError(true)
     }
   }
 
@@ -89,11 +166,15 @@ const Dashboard = () => {
           <h2 className="text-2xl font-bold text-white">Operations Dashboard</h2>
           <p className="text-slate-400 mt-1">Raspberry Pi traffic controller overview</p>
         </div>
-        <div className="flex items-center gap-2 px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg">
-          <div className={`w-2 h-2 rounded-full ${hardware.hardware_enabled ? 'bg-green-500 animate-pulse' : 'bg-amber-400'}`}></div>
-          <span className="text-sm text-slate-300">{hardware.hardware_enabled ? 'Hardware Online' : 'Simulation Mode'}</span>
-        </div>
       </div>
+
+      {/* Hardware status error banner */}
+      {hardwareError && (
+        <div className="flex items-center gap-3 px-4 py-3 bg-red-500/10 border border-red-500/30 rounded-lg text-sm text-red-400">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>Could not reach the backend — hardware status is unavailable. Is the server running?</span>
+        </div>
+      )}
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -116,6 +197,28 @@ const Dashboard = () => {
             </div>
           )
         })}
+      </div>
+
+      {/* 8-Camera Live Grid */}
+      <div className="bg-slate-800 border border-slate-700 rounded-lg">
+        <div className="p-4 border-b border-slate-700 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Camera className="w-4 h-4 text-indigo-400" />
+            <h3 className="text-base font-semibold text-white">Live Camera Feed</h3>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <span className="h-2 w-2 rounded-full bg-green-400 animate-pulse" />
+            {cameras.filter(c => c.status === 'running').length}/8 active
+          </div>
+        </div>
+        <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {Array.from({ length: 8 }, (_, i) => {
+            const cam = cameras.find(c => c.camera_index === i)
+            return cam
+              ? <CameraTile key={i} camera={cam} />
+              : <InactiveTile key={i} index={i} />
+          })}
+        </div>
       </div>
 
       {/* Main Grid */}
@@ -188,22 +291,22 @@ const Dashboard = () => {
             </div>
             <div className="p-6 space-y-3">
               <a
-                href="/hardware"
+                href="/analytics"
                 className="block w-full px-4 py-3 bg-primary-600 hover:bg-primary-700 text-white text-center rounded-lg transition-colors font-medium"
               >
-                Open Hardware Center
-              </a>
-              <a
-                href="/detection"
-                className="block w-full px-4 py-3 bg-slate-700 hover:bg-slate-600 text-white text-center rounded-lg transition-colors font-medium"
-              >
-                Vehicle Detection
-              </a>
-              <a
-                href="/analytics"
-                className="block w-full px-4 py-3 bg-slate-700 hover:bg-slate-600 text-white text-center rounded-lg transition-colors font-medium"
-              >
                 View Analytics
+              </a>
+              <a
+                href="/reports"
+                className="block w-full px-4 py-3 bg-slate-700 hover:bg-slate-600 text-white text-center rounded-lg transition-colors font-medium"
+              >
+                View Reports
+              </a>
+              <a
+                href="/settings"
+                className="block w-full px-4 py-3 bg-slate-700 hover:bg-slate-600 text-white text-center rounded-lg transition-colors font-medium"
+              >
+                Settings
               </a>
             </div>
           </div>
@@ -237,25 +340,6 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* Welcome Message */}
-      <div className="bg-gradient-to-r from-primary-600/20 to-blue-600/20 border border-primary-500/30 rounded-lg p-6">
-        <div className="flex items-start gap-4">
-          <div className="p-3 bg-primary-500/20 rounded-lg">
-            <Navigation className="w-6 h-6 text-primary-400" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-semibold text-white mb-2">Raspberry Pi Traffic Control Prototype</h3>
-            <p className="text-slate-300 mb-4">
-              The Raspberry Pi 4 coordinates camera detection and signal timing, the Pico reads ten ultrasonic sensors,
-              and two MCP23017 expanders provide the 30 outputs required by ten 3-color traffic-light modules.
-            </p>
-            <div className="flex items-center gap-2 text-sm text-primary-400">
-              <AlertTriangle className="w-4 h-4" />
-              <span>Install 5 V-to-3.3 V ECHO protection and suitable traffic-light driver stages before hardware testing</span>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   )
 }

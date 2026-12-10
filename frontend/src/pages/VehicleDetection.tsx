@@ -15,6 +15,7 @@ const VehicleDetection = () => {
   const [system, setSystem] = useState<CameraSystemStatus>(emptyStatus)
   const [cameraIndex, setCameraIndex] = useState(0)
   const [laneId, setLaneId] = useState(1)
+  const [label, setLabel] = useState('')
   const [loading, setLoading] = useState(true)
   const [starting, setStarting] = useState(false)
   const [stoppingAll, setStoppingAll] = useState(false)
@@ -44,7 +45,7 @@ const VehicleDetection = () => {
     setStarting(true)
     setError(null)
     try {
-      await detectionAPI.start(cameraIndex, laneId)
+      await detectionAPI.start(cameraIndex, laneId, label || undefined)
       await loadStatus()
     } catch (requestError) {
       console.error('Unable to start camera:', requestError)
@@ -138,10 +139,21 @@ const VehicleDetection = () => {
                 onChange={(event) => setLaneId(Number(event.target.value))}
                 className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-primary-500 sm:w-40"
               >
-                {Array.from({ length: 10 }, (_, index) => (
+                {Array.from({ length: 8 }, (_, index) => (
                   <option key={index + 1} value={index + 1}>Lane {index + 1}</option>
                 ))}
               </select>
+            </label>
+
+            <label className="text-sm text-slate-400">
+              Street / location label
+              <input
+                type="text"
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
+                placeholder="e.g. Roxas St. northbound"
+                className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-primary-500 sm:w-56"
+              />
             </label>
 
             <button

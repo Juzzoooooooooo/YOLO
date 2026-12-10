@@ -37,6 +37,30 @@ class PicoSerialReader:
         self._thread: Optional[Thread] = None
         self._serial = None
 
+    def reconfigure(
+        self,
+        enabled: bool,
+        port: str,
+        baud_rate: int,
+        presence_threshold_cm: float,
+    ) -> None:
+        """
+        Apply new Pico serial settings.
+        Restarts the reader thread if it was already running.
+        """
+        was_running = self._thread and self._thread.is_alive()
+        if was_running:
+            self.stop()
+
+        self.enabled = enabled
+        self.port = port
+        self.baud_rate = baud_rate
+        self.presence_threshold_cm = presence_threshold_cm
+        self.last_error = None
+
+        if was_running and enabled:
+            self.start()
+
     def start(self) -> None:
         if not self.enabled or (self._thread and self._thread.is_alive()):
             return
@@ -66,7 +90,7 @@ class PicoSerialReader:
             if not isinstance(reading, dict):
                 continue
             channel = int(reading.get("channel", 0))
-            if not 1 <= channel <= 10:
+            if not 1 <= channel <= 8:
                 continue
             raw_distance = reading.get("distance_cm")
             distance = (

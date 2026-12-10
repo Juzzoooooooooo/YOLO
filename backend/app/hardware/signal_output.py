@@ -38,10 +38,39 @@ class SignalOutput:
         self.connected = False
         self.last_error: Optional[str] = None
         self.last_phases: Dict[int, str] = {
-            channel: "RED" for channel in range(1, 11)
+            channel: "RED" for channel in range(1, 9)
         }
         self._bus = None
         self._lock = RLock()
+
+    def reconfigure(
+        self,
+        enabled: bool,
+        bus_number: int,
+        first_address: int,
+        second_address: int,
+        active_high: bool,
+    ) -> None:
+        """
+        Apply new MCP23017 settings without opening I2C yet.
+        Call initialize() afterwards to connect with the new settings.
+        Safe to call before or after initialize().
+        """
+        with self._lock:
+            # If already connected, shut down cleanly first.
+            if self.connected:
+                try:
+                    self.all_red()
+                except Exception:
+                    pass
+                self._close_bus()
+                self.connected = False
+
+            self.enabled = enabled
+            self.bus_number = bus_number
+            self.addresses = (first_address, second_address)
+            self.active_high = active_high
+            self.last_error = None
 
     def initialize(self) -> None:
         """Open I2C, configure all expander pins as outputs, and command red."""
@@ -66,7 +95,7 @@ class SignalOutput:
                     self._bus.write_byte_data(address, self.IODIRB, 0x00)
                 self.connected = True
                 self.last_error = None
-                self.apply({channel: "RED" for channel in range(1, 11)})
+                self.apply({channel: "RED" for channel in range(1, 9)})
                 logger.info(
                     "MCP23017 signal output initialized on I2C bus %s",
                     self.bus_number,
@@ -82,7 +111,7 @@ class SignalOutput:
         """Apply one RED/YELLOW/GREEN phase to every traffic-light module."""
         normalized = {
             channel: str(phases.get(channel, "RED")).upper()
-            for channel in range(1, 11)
+            for channel in range(1, 9)
         }
         if any(phase not in {"RED", "YELLOW", "GREEN"} for phase in normalized.values()):
             raise ValueError("Signal phases must be RED, YELLOW, or GREEN")
@@ -106,8 +135,8 @@ class SignalOutput:
 
             words = [self._off_word(), self._off_word()]
             for channel, phase in normalized.items():
-                expander_index = 0 if channel <= 5 else 1
-                local_light = channel if channel <= 5 else channel - 5
+                expander_index = 0 if channel <= 4 else 1
+                local_light = channel if channel <= 4 else channel - 4
                 base_bit = (local_light - 1) * 3
                 color_offset = {"RED": 0, "YELLOW": 1, "GREEN": 2}[phase]
                 bit = base_bit + color_offset
@@ -128,7 +157,7 @@ class SignalOutput:
 
     def all_red(self) -> None:
         """Command every traffic-light module red."""
-        self.apply({channel: "RED" for channel in range(1, 11)})
+        self.apply({channel: "RED" for channel in range(1, 9)})
 
     def shutdown(self) -> None:
         """Leave all signals red and close the I2C device."""

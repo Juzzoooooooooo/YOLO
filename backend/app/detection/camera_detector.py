@@ -74,20 +74,39 @@ class CameraDetector:
     def start_camera(self) -> bool:
         """Start camera capture"""
         try:
+            # Use the default backend — on Windows, MSMF causes frame-grab
+            # failures when multiple cameras are opened sequentially. The
+            # default backend (usually MSMF for index 0 and VfW/DirectShow
+            # for others) handles the selection automatically per index.
             self.cap = cv2.VideoCapture(self.camera_index)
             if not self.cap.isOpened():
-                logger.error(f"Failed to open camera {self.camera_index}")
+                logger.warning(f"Camera {self.camera_index} not found or unavailable")
+                self.cap = None
                 return False
-            
-            # Set camera properties for better performance
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-            self.cap.set(cv2.CAP_PROP_FPS, 30)
-            
+
+            # Set camera properties
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 426)
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
+            self.cap.set(cv2.CAP_PROP_FPS, 15)
+
+            # Drain the buffer — first few frames after open are often blank
+            for _ in range(3):
+                self.cap.read()
+
+            ret, _ = self.cap.read()
+            if not ret:
+                logger.warning(f"Camera {self.camera_index} opened but cannot read frames")
+                self.cap.release()
+                self.cap = None
+                return False
+
             logger.info(f"Camera {self.camera_index} started successfully")
             return True
         except Exception as e:
             logger.error(f"Error starting camera: {e}")
+            if self.cap:
+                self.cap.release()
+                self.cap = None
             return False
     
     def stop_camera(self):
@@ -268,11 +287,12 @@ class YOLODetector:
         
         height, width = frame.shape[:2]
         
-        # Create blob from image
+        # Create blob from image — 320×320 matches the 240 p capture resolution
+        # and roughly halves inference time vs 416×416 on Raspberry Pi.
         blob = cv2.dnn.blobFromImage(
             frame,
             1/255.0,
-            (416, 416),
+            (320, 320),
             swapRB=True,
             crop=False
         )
@@ -290,41 +310,53 @@ class YOLODetector:
             # Run forward pass
             outputs = self.net.forward(output_layers)
         
-        # Process detections
-        detections = []
-        vehicle_count = 0
-        
+        # Process detections — collect raw candidates first, then apply NMS
+        # to suppress duplicate boxes for the same vehicle.
+        raw_boxes = []
+        raw_confidences = []
+        raw_class_names = []
+
         # Vehicle classes in COCO dataset
         vehicle_classes = ['car', 'motorcycle', 'bus', 'truck']
-        
+
         for output in outputs:
             for detection in output:
                 scores = detection[5:]
                 class_id = np.argmax(scores)
                 confidence = scores[class_id]
-                
+
                 class_name = self.classes[class_id] if class_id < len(self.classes) else "unknown"
-                
+
                 if confidence > confidence_threshold and class_name in vehicle_classes:
-                    # Get bounding box
                     center_x = int(detection[0] * width)
                     center_y = int(detection[1] * height)
                     w = int(detection[2] * width)
                     h = int(detection[3] * height)
-                    
                     x = int(center_x - w / 2)
                     y = int(center_y - h / 2)
-                    
-                    vehicle_count += 1
-                    
-                    det = Detection(
-                        class_name=class_name,
-                        confidence=float(confidence),
-                        bbox=(x, y, w, h)
-                    )
-                    detections.append(det)
-        
-        return detections, vehicle_count
+
+                    raw_boxes.append([x, y, w, h])
+                    raw_confidences.append(float(confidence))
+                    raw_class_names.append(class_name)
+
+        # Apply Non-Maximum Suppression to remove overlapping duplicate boxes.
+        detections = []
+        if raw_boxes:
+            nms_threshold = 0.4
+            indices = cv2.dnn.NMSBoxes(
+                raw_boxes, raw_confidences, confidence_threshold, nms_threshold
+            )
+            # cv2.dnn.NMSBoxes returns a flat array in OpenCV 4.x.
+            kept = indices.flatten() if len(indices) > 0 else []
+            for i in kept:
+                det = Detection(
+                    class_name=raw_class_names[i],
+                    confidence=raw_confidences[i],
+                    bbox=tuple(raw_boxes[i]),
+                )
+                detections.append(det)
+
+        return detections, len(detections)
     
     def is_available(self) -> bool:
         """Check if YOLO model is available"""

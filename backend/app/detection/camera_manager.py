@@ -30,9 +30,11 @@ class CameraWorker:
         process_fps: float,
         demand_callback: DemandCallback,
         remove_callback: RemoveCallback,
+        label: Optional[str] = None,
     ) -> None:
         self.camera_index = camera_index
         self.lane_id = lane_id
+        self.label = label
         self.detector = detector
         self.process_fps = max(0.5, process_fps)
         self.demand_callback = demand_callback
@@ -95,6 +97,7 @@ class CameraWorker:
             result = {
                 "camera_index": self.camera_index,
                 "lane_id": self.lane_id,
+                "label": self.label,
                 "status": "running" if self.running else "stopped",
                 "vehicle_count": self.last_vehicle_count,
                 "mode": self.mode,
@@ -178,18 +181,20 @@ class CameraManager:
         self._yolo_attempted = False
         self._lock = RLock()
 
-    def start(self, camera_index: int, lane_id: int) -> dict:
+    def start(self, camera_index: int, lane_id: int, label: Optional[str] = None) -> dict:
         if not 0 <= camera_index < self.max_active:
             raise ValueError(
                 f"Camera index must be between 0 and {self.max_active - 1}"
             )
-        if not 1 <= lane_id <= 10:
-            raise ValueError("Lane ID must be between 1 and 10")
+        if not 1 <= lane_id <= 8:
+            raise ValueError("Lane ID must be between 1 and 8")
 
         with self._lock:
             existing = self._workers.get(camera_index)
             if existing and existing.running:
                 existing.set_lane(lane_id)
+                if label is not None:
+                    existing.label = label
                 return existing.snapshot()
 
             shared_yolo = self._get_shared_yolo()
@@ -201,6 +206,7 @@ class CameraManager:
             worker = CameraWorker(
                 camera_index=camera_index,
                 lane_id=lane_id,
+                label=label,
                 detector=detector,
                 process_fps=self.process_fps,
                 demand_callback=self.demand_callback,
@@ -225,6 +231,91 @@ class CameraManager:
             self._workers.clear()
         for worker in workers:
             worker.stop()
+
+    # ------------------------------------------------------------------
+    # Persistence helpers
+    # ------------------------------------------------------------------
+
+    def persist_assignment(self, camera_index: int, lane_id: int, label: Optional[str] = None) -> None:
+        """Upsert a camera-to-lane assignment in the database."""
+        try:
+            from app.core.database import SessionLocal
+            from app.models.camera_assignment import CameraAssignment
+
+            db = SessionLocal()
+            try:
+                row = db.query(CameraAssignment).filter_by(camera_index=camera_index).first()
+                if row is None:
+                    row = CameraAssignment(camera_index=camera_index, lane_id=lane_id, label=label, active=True)
+                    db.add(row)
+                else:
+                    row.lane_id = lane_id
+                    row.active = True
+                    if label is not None:
+                        row.label = label
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("Could not persist camera assignment for index %s", camera_index)
+
+    def delete_assignment(self, camera_index: int) -> None:
+        """Mark a camera assignment inactive (soft-delete) in the database."""
+        try:
+            from app.core.database import SessionLocal
+            from app.models.camera_assignment import CameraAssignment
+
+            db = SessionLocal()
+            try:
+                row = db.query(CameraAssignment).filter_by(camera_index=camera_index).first()
+                if row is not None:
+                    row.active = False
+                    db.commit()
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("Could not deactivate camera assignment for index %s", camera_index)
+
+    def restore_assignments(self) -> int:
+        """
+        Re-start every active assignment stored in the database.
+        Called once during application startup. Returns the count of
+        assignments that were successfully restored.
+        """
+        try:
+            from app.core.database import SessionLocal
+            from app.models.camera_assignment import CameraAssignment
+
+            db = SessionLocal()
+            try:
+                rows = db.query(CameraAssignment).filter_by(active=True).all()
+                # Read all data before closing the session
+                assignments = [(row.camera_index, row.lane_id, row.label) for row in rows]
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("Could not load saved camera assignments from database")
+            return 0
+
+        restored = 0
+        for camera_index, lane_id, label in assignments:
+            try:
+                self.start(camera_index, lane_id, label)
+                restored += 1
+                logger.info(
+                    "Restored camera %s → lane %s (%s) from saved assignments",
+                    camera_index,
+                    lane_id,
+                    label or "no label",
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not restore camera %s → lane %s: %s",
+                    camera_index,
+                    lane_id,
+                    exc,
+                )
+        return restored
 
     def get_worker(self, camera_index: int) -> Optional[CameraWorker]:
         with self._lock:
