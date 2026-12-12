@@ -7,8 +7,12 @@ from typing import List, Tuple, Optional
 import logging
 from dataclasses import dataclass
 import os
+import sys
+import time
 from pathlib import Path
 from threading import Lock
+
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,10 @@ class CameraDetector:
             detectShadows=False
         )
         self.min_contour_area = 6000
+        self._last_yolo_inference = 0.0
+        self._cached_yolo_detections: List[Detection] = []
+        self._cached_yolo_count = 0
+        self._has_yolo_result = False
         
         # Try to initialize YOLO
         self.yolo_detector = shared_yolo_detector
@@ -78,16 +86,29 @@ class CameraDetector:
             # failures when multiple cameras are opened sequentially. The
             # default backend (usually MSMF for index 0 and VfW/DirectShow
             # for others) handles the selection automatically per index.
-            self.cap = cv2.VideoCapture(self.camera_index)
+            if sys.platform.startswith("linux") and hasattr(cv2, "CAP_V4L2"):
+                self.cap = cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
+            elif sys.platform.startswith("win") and hasattr(cv2, "CAP_DSHOW"):
+                self.cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
+            else:
+                self.cap = cv2.VideoCapture(self.camera_index)
+            if not self.cap.isOpened() and sys.platform.startswith("linux"):
+                self.cap.release()
+                self.cap = cv2.VideoCapture(self.camera_index)
             if not self.cap.isOpened():
                 logger.warning(f"Camera {self.camera_index} not found or unavailable")
                 self.cap = None
                 return False
 
             # Set camera properties
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 426)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
-            self.cap.set(cv2.CAP_PROP_FPS, 15)
+            if settings.CAMERA_FORCE_MJPEG and hasattr(cv2, "VideoWriter_fourcc"):
+                # MJPG greatly reduces USB bandwidth when several webcams share
+                # one hub. DirectShow/V4L2 must be selected before this format.
+                self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, settings.CAMERA_CAPTURE_WIDTH)
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, settings.CAMERA_CAPTURE_HEIGHT)
+            self.cap.set(cv2.CAP_PROP_FPS, settings.CAMERA_CAPTURE_FPS)
+            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
             # Drain the buffer — first few frames after open are often blank
             for _ in range(3):
@@ -134,7 +155,22 @@ class CameraDetector:
         
         # Use YOLO if available
         if self.yolo_detector and self.yolo_detector.is_available():
-            detections, vehicle_count = self.yolo_detector.detect(frame, confidence_threshold=0.4)
+            now = time.monotonic()
+            if (
+                not self._has_yolo_result
+                or now - self._last_yolo_inference >= settings.YOLO_INFERENCE_INTERVAL
+            ):
+                detections, vehicle_count = self.yolo_detector.detect(
+                    frame,
+                    confidence_threshold=settings.YOLO_CONFIDENCE_THRESHOLD,
+                )
+                self._cached_yolo_detections = list(detections)
+                self._cached_yolo_count = vehicle_count
+                self._last_yolo_inference = now
+                self._has_yolo_result = True
+            else:
+                detections = list(self._cached_yolo_detections)
+                vehicle_count = self._cached_yolo_count
             
             # Draw detections on frame
             colors = {
@@ -240,6 +276,7 @@ class YOLODetector:
         self.classes_path = classes_path
         self.net = None
         self.classes = []
+        self.output_layers = []
         self._inference_lock = Lock()
         
         # Try to load YOLO model
@@ -260,10 +297,20 @@ class YOLODetector:
                 self.classes = ['person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 
                                'train', 'truck', 'boat', 'traffic light']
             
+            if not settings.YOLO_USE_OPENCL and hasattr(cv2, "ocl"):
+                cv2.ocl.setUseOpenCL(False)
+            if settings.YOLO_CPU_THREADS > 0:
+                cv2.setNumThreads(settings.YOLO_CPU_THREADS)
+
             # Load YOLO network using Darknet format
             self.net = cv2.dnn.readNetFromDarknet(self.config_path, self.model_path)
             self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
             self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+            layer_names = self.net.getLayerNames()
+            output_indices = np.asarray(self.net.getUnconnectedOutLayers()).reshape(-1)
+            self.output_layers = [
+                layer_names[int(index) - 1] for index in output_indices
+            ]
             
             logger.info("YOLO model loaded successfully")
         except Exception as e:
@@ -286,13 +333,14 @@ class YOLODetector:
             return [], 0
         
         height, width = frame.shape[:2]
+        input_size = max(160, int(settings.YOLO_INPUT_SIZE))
+        input_size -= input_size % 32
         
-        # Create blob from image — 320×320 matches the 240 p capture resolution
-        # and roughly halves inference time vs 416×416 on Raspberry Pi.
+        # Create a small blob to keep CPU inference practical on Raspberry Pi.
         blob = cv2.dnn.blobFromImage(
             frame,
             1/255.0,
-            (320, 320),
+            (input_size, input_size),
             swapRB=True,
             crop=False
         )
@@ -303,12 +351,8 @@ class YOLODetector:
         with self._inference_lock:
             self.net.setInput(blob)
 
-            # Get output layer names
-            layer_names = self.net.getLayerNames()
-            output_layers = [layer_names[i - 1] for i in self.net.getUnconnectedOutLayers()]
-
             # Run forward pass
-            outputs = self.net.forward(output_layers)
+            outputs = self.net.forward(self.output_layers)
         
         # Process detections — collect raw candidates first, then apply NMS
         # to suppress duplicate boxes for the same vehicle.
@@ -342,7 +386,7 @@ class YOLODetector:
         # Apply Non-Maximum Suppression to remove overlapping duplicate boxes.
         detections = []
         if raw_boxes:
-            nms_threshold = 0.4
+            nms_threshold = settings.YOLO_NMS_THRESHOLD
             indices = cv2.dnn.NMSBoxes(
                 raw_boxes, raw_confidences, confidence_threshold, nms_threshold
             )

@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     YOLO_CLASSES_PATH: str = "coco.names"
     YOLO_CONFIDENCE_THRESHOLD: float = 0.5
     YOLO_NMS_THRESHOLD: float = 0.4
+    # Raspberry Pi 4B-friendly OpenCV DNN defaults.
+    YOLO_INPUT_SIZE: int = 256
+    YOLO_CPU_THREADS: int = 2
+    YOLO_INFERENCE_INTERVAL: float = 1.0
+    YOLO_USE_OPENCL: bool = False
     
     # Simulation
     DEFAULT_SIMULATION_SPEED: float = 1.0
@@ -72,7 +77,11 @@ class Settings(BaseSettings):
 
     # Multi-camera monitoring
     CAMERA_MAX_ACTIVE: int = 8
-    CAMERA_PROCESS_FPS: float = 15.0
+    CAMERA_PROCESS_FPS: float = 3.0
+    CAMERA_CAPTURE_WIDTH: int = 320
+    CAMERA_CAPTURE_HEIGHT: int = 240
+    CAMERA_CAPTURE_FPS: int = 5
+    CAMERA_FORCE_MJPEG: bool = True
     CAMERA_STALE_SECONDS: float = 5.0
     
     # CORS
