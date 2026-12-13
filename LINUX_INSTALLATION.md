@@ -1,6 +1,10 @@
-# Linux Installation Guide
+# Linux Installation Guide (Raspberry Pi 4B)
 
-This guide installs and runs the Traffic Control System on Raspberry Pi OS, Debian, Ubuntu, or a similar Linux distribution.
+This guide installs and runs the Traffic Control System on a Raspberry Pi 4B
+running Raspberry Pi OS (64-bit, Bookworm or Bullseye).  It also works on
+Debian/Ubuntu x86-64.
+
+---
 
 ## 1. Install System Packages
 
@@ -19,37 +23,56 @@ sudo apt install -y \
   v4l-utils \
   libgl1 \
   libglib2.0-0 \
+  libgstreamer1.0-0 \
+  libgstreamer-plugins-base1.0-0 \
   xdg-utils \
   desktop-file-utils
 ```
 
-Check the installed versions:
+> **Why these packages?**  
+> `libgl1`, `libglib2.0-0`, `libgstreamer*` are required by
+> `opencv-python-headless` on ARM64.  Without them, `import cv2` fails
+> with a missing shared library error even after a successful pip install.
+
+Check versions:
 
 ```bash
-python3 --version
-node --version
+python3 --version   # must be 3.9 or newer
+node --version      # must be 18 or newer
 npm --version
 ```
 
-The frontend requires Node.js 18 or newer.
+If Node.js is older than 18, install the current LTS:
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt install -y nodejs
+```
+
+---
 
 ## 2. Configure Hardware Permissions
 
-Add the current Linux user to the video, serial, and I2C groups:
+Add the current user to the `video`, `dialout`, and `i2c` groups:
 
 ```bash
 sudo usermod -aG video,dialout,i2c "$USER"
 ```
 
-Restart the Raspberry Pi to apply the permissions:
+**Restart the Raspberry Pi** to apply the new group membership:
 
 ```bash
 sudo reboot
 ```
 
-## 3. Enable I2C
+> Without these groups:  
+> - `video` → cameras return "Permission denied"  
+> - `dialout` → Pico serial port returns "Permission denied"  
+> - `i2c` → MCP23017 I2C returns "Permission denied"
 
-Open the Raspberry Pi configuration utility:
+---
+
+## 3. Enable I2C
 
 ```bash
 sudo raspi-config
@@ -57,142 +80,184 @@ sudo raspi-config
 
 Select:
 
-```text
+```
 Interface Options → I2C → Enable
 ```
 
-Restart the Raspberry Pi if prompted.
+Restart if prompted.
 
-## 4. Install the One-Click Desktop Launcher
+---
 
-Open a terminal in the project directory:
+## 4. Clone the Project
 
 ```bash
-cd "/path/to/traffic-control-system"
+cd ~
+git clone https://github.com/Juzzoooooooooo/YOLO.git
+cd YOLO/YOLO
+```
+
+---
+
+## 5. Run the One-Click Launcher
+
+```bash
+chmod +x launch-linux-app.sh
+./launch-linux-app.sh
+```
+
+The launcher will automatically:
+
+1. Create a Python virtual environment at `backend/.venv-linux`
+2. Install Python packages using **piwheels.org** (pre-built ARM64 wheels —
+   no source compilation needed, install takes ~2 minutes instead of 1+ hour)
+3. Fall back to the system OpenCV if piwheels fails
+4. Install frontend Node dependencies
+5. Create the `backend/logs/` directory
+6. Initialize the SQLite database
+7. Start the FastAPI backend on `127.0.0.1:8000`
+8. Start the React dashboard on `127.0.0.1:5173`
+9. Open the dashboard in the browser
+
+Keep the terminal window open while using the system.  
+Press **Ctrl+C** to stop both servers.
+
+> **First launch** will take a few minutes while packages download.  
+> Subsequent launches start in under 10 seconds.
+
+---
+
+## 6. Install the Desktop Icon (Optional)
+
+```bash
 chmod +x install-linux-launcher.sh
 ./install-linux-launcher.sh
 ```
 
-This creates a **Traffic Control System** icon on the Linux desktop and an entry in the application menu.
+This creates a **Traffic Control System** shortcut on the desktop and in
+the application menu.  Double-click it to launch without opening a terminal.
 
-Double-clicking the icon will:
+---
 
-- Create a Linux Python virtual environment.
-- Install missing Python dependencies.
-- Install missing frontend dependencies.
-- Initialize the SQLite database.
-- Start FastAPI on `127.0.0.1:8000`.
-- Start the React dashboard on `127.0.0.1:5173`.
-- Open the dashboard in the default browser.
-
-Keep the launcher terminal window open while using the application. Closing it stops the backend and frontend.
-
-The first launch can take several minutes because the dependencies must be installed. Later launches will be faster.
-
-## 5. Check the Hardware
+## 7. Verify Hardware
 
 ### MCP23017 GPIO Expanders
-
-Run:
 
 ```bash
 i2cdetect -y 1
 ```
 
-The scan should show the configured addresses:
+Expected output — both expanders visible:
 
-```text
-20
-21
+```
+     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
+20: 20 -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+21: -- 21 -- -- -- -- -- -- -- -- -- -- -- -- -- --
 ```
 
-These correspond to `0x20` and `0x21`.
-
-### Raspberry Pi Pico or Pico 2
-
-Connect the Pico through USB and run:
+### Raspberry Pi Pico
 
 ```bash
 ls /dev/ttyACM*
 ```
 
-A connected Pico normally appears as a device such as:
-
-```text
-/dev/ttyACM0
-```
+A connected Pico normally shows as `/dev/ttyACM0`.
 
 ### USB Webcams
-
-Connect the powered USB hub and webcams, then run:
 
 ```bash
 v4l2-ctl --list-devices
 ```
 
-Individual video devices can also be listed with:
+Each physical camera will show its `/dev/videoN` node. Note the index
+numbers — these are what you enter in the Vehicle Detection page.
 
-```bash
-ls /dev/video*
-```
+---
 
-## 6. Open the Dashboard Manually
+## 8. Access the Dashboard
 
-If the browser does not open automatically, visit:
+| Service | URL |
+|---|---|
+| Dashboard | http://127.0.0.1:5173 |
+| API | http://127.0.0.1:8000 |
+| API docs | http://127.0.0.1:8000/docs |
 
-```text
-http://127.0.0.1:5173
-```
+To access from another device on the same network, replace `127.0.0.1`
+with the Pi's IP address (run `hostname -I` to find it).
 
-The API documentation is available at:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-## 7. Optional Browser Installation
-
-Raspberry Pi OS normally includes Chromium. If no browser is installed, run:
-
-```bash
-sudo apt install -y chromium
-```
+---
 
 ## Troubleshooting
 
-### Windows Virtual Environment Was Copied to Linux
+### `import cv2` fails — missing shared library
 
-Do not use `backend/venv` if it was created on Windows. The Linux launcher creates a separate environment at:
-
-```text
-backend/.venv-linux
+```bash
+sudo apt install -y libgl1 libglib2.0-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
 ```
 
-### Frontend Dependencies Were Copied from Windows
+Then delete the venv and re-run the launcher:
 
-If npm reports platform-specific dependency errors, reinstall the frontend dependencies on Linux:
+```bash
+rm -rf backend/.venv-linux
+./launch-linux-app.sh
+```
+
+### pip install fails / takes too long
+
+The launcher uses piwheels.org for pre-built ARM64 wheels.  If that also
+fails, install OpenCV via apt and let the launcher use the system package:
+
+```bash
+sudo apt install -y python3-opencv
+./launch-linux-app.sh
+```
+
+### Camera not found / `cv2.VideoCapture` returns nothing
+
+Check the camera is detected:
+
+```bash
+v4l2-ctl --list-devices
+```
+
+If `/dev/video0` is listed but the app says no camera, verify group membership:
+
+```bash
+groups   # must include 'video'
+```
+
+If `video` is missing, run `sudo usermod -aG video "$USER"` and reboot.
+
+### Pico — `Permission denied` on `/dev/ttyACM0`
+
+```bash
+groups   # must include 'dialout'
+sudo usermod -aG dialout "$USER"
+sudo reboot
+```
+
+### I2C — `Remote I/O error` or `OSError: [Errno 121]`
+
+- Confirm I2C is enabled: `sudo raspi-config → Interface Options → I2C`
+- Confirm both MCP23017 boards are powered and address pins are wired correctly
+- Run `i2cdetect -y 1` — both `0x20` and `0x21` must appear
+
+### Windows venv was copied to the Pi
+
+Do not use `backend/venv` — it was built for Windows x86-64 and will not
+work on ARM64.  The launcher always uses `backend/.venv-linux`.
+
+### Frontend `node_modules` was copied from Windows
 
 ```bash
 cd frontend
 rm -rf node_modules
 npm install
-cd ..
 ```
 
-### I2C Devices Are Not Detected
+### Backend starts but cameras show index 22 or similar
 
-Check that I2C is enabled and that both MCP23017 boards have power, a common ground, and different hardware addresses.
-
-### Pico Permission Denied
-
-Confirm that the current user belongs to the `dialout` group:
-
-```bash
-groups
-```
-
-Log out and back in, or restart the Raspberry Pi, after changing group membership.
-
-### Keep the Application Local
-
-The one-click launcher binds both services to `127.0.0.1`, which limits access to the same Linux computer. Authentication and HTTPS should be added before exposing the backend to a network or the public internet.
+V4L2 creates metadata nodes alongside each physical camera
+(e.g. `/dev/video0` = camera, `/dev/video1` = metadata node for the same
+camera).  The app automatically probes only indexes 0–7 and skips any node
+that does not deliver a real video frame, so ghost indexes like `/dev/video22`
+are ignored automatically.
