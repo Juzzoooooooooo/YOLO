@@ -152,6 +152,13 @@ class CameraDetector:
         ret, frame = self.cap.read()
         if not ret:
             return None, [], 0
+
+        if frame.shape[1] != settings.CAMERA_CAPTURE_WIDTH or frame.shape[0] != settings.CAMERA_CAPTURE_HEIGHT:
+            frame = cv2.resize(
+                frame,
+                (settings.CAMERA_CAPTURE_WIDTH, settings.CAMERA_CAPTURE_HEIGHT),
+                interpolation=cv2.INTER_AREA,
+            )
         
         # Use YOLO if available
         if self.yolo_detector and self.yolo_detector.is_available():
@@ -172,27 +179,28 @@ class CameraDetector:
                 detections = list(self._cached_yolo_detections)
                 vehicle_count = self._cached_yolo_count
             
-            # Draw detections on frame
-            colors = {
-                'car': (0, 255, 0),      # Green
-                'motorcycle': (255, 0, 0), # Blue
-                'bus': (0, 165, 255),    # Orange
-                'truck': (0, 0, 255)     # Red
+            # Color per vehicle category
+            category_colors = {
+                'car':        (0, 255, 0),    # green
+                'truck':      (0, 128, 255),  # orange
+                'bus':        (255, 0, 128),  # pink
+                'motorcycle': (255, 255, 0),  # cyan
+                'bicycle':    (200, 200, 0),  # teal
             }
-            
+
+            # Draw detections on frame
             for det in detections:
                 x, y, w, h = det.bbox
-                color = colors.get(det.class_name, (0, 255, 255))
-                
+                color = category_colors.get(det.class_name, (0, 255, 0))
                 cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
                 label = f"{det.class_name}: {det.confidence:.2f}"
                 cv2.putText(frame, label, (x, y - 10),
                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
-            
+
             # Add info overlay
-            cv2.putText(frame, f"Vehicles: {vehicle_count} (YOLO AI)", (10, 30),
+            cv2.putText(frame, f"Vehicles: {vehicle_count} (YOLO)", (10, 30),
                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-            cv2.putText(frame, "AI Detection Active", (10, 60),
+            cv2.putText(frame, "YOLO Detection Active", (10, 60),
                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
             
             return frame, detections, vehicle_count
@@ -361,7 +369,7 @@ class YOLODetector:
         raw_class_names = []
 
         # Vehicle classes in COCO dataset
-        vehicle_classes = ['car', 'motorcycle', 'bus', 'truck']
+        vehicle_classes = {'car', 'motorcycle', 'bus', 'truck', 'bicycle'}
 
         for output in outputs:
             for detection in output:
@@ -381,6 +389,7 @@ class YOLODetector:
 
                     raw_boxes.append([x, y, w, h])
                     raw_confidences.append(float(confidence))
+                    # Keep the actual vehicle category name
                     raw_class_names.append(class_name)
 
         # Apply Non-Maximum Suppression to remove overlapping duplicate boxes.

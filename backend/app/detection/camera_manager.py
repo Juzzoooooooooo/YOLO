@@ -10,6 +10,7 @@ from typing import Callable, Dict, Optional
 
 import cv2
 
+from app.core.config import settings
 from app.detection.camera_detector import CameraDetector, YOLODetector
 
 
@@ -31,6 +32,7 @@ class CameraWorker:
         demand_callback: DemandCallback,
         remove_callback: RemoveCallback,
         label: Optional[str] = None,
+        inference_offset: float = 0.0,
     ) -> None:
         self.camera_index = camera_index
         self.lane_id = lane_id
@@ -40,6 +42,7 @@ class CameraWorker:
         self.demand_callback = demand_callback
         self.remove_callback = remove_callback
         self.source = f"camera:{camera_index}"
+        self._inference_offset = inference_offset
 
         self.running = False
         self.last_vehicle_count = 0
@@ -114,6 +117,11 @@ class CameraWorker:
         interval = 1.0 / self.process_fps
         consecutive_failures = 0
 
+        # Stagger: sleep the offset before first inference so cameras don't
+        # all hit YOLO at the same millisecond.
+        if self._inference_offset > 0:
+            self._stop_event.wait(self._inference_offset)
+
         while not self._stop_event.is_set():
             started_at = time.monotonic()
             try:
@@ -129,7 +137,7 @@ class CameraWorker:
                 encoded, buffer = cv2.imencode(
                     ".jpg",
                     frame,
-                    [cv2.IMWRITE_JPEG_QUALITY, 75],
+                    [cv2.IMWRITE_JPEG_QUALITY, settings.CAMERA_JPEG_QUALITY],
                 )
                 if not encoded:
                     raise RuntimeError("Unable to encode camera frame")
@@ -182,10 +190,8 @@ class CameraManager:
         self._lock = RLock()
 
     def start(self, camera_index: int, lane_id: int, label: Optional[str] = None) -> dict:
-        if not 0 <= camera_index < self.max_active:
-            raise ValueError(
-                f"Camera index must be between 0 and {self.max_active - 1}"
-            )
+        if not 0 <= camera_index <= 31:
+            raise ValueError("Camera index must be between 0 and 31")
         if not 1 <= lane_id <= 8:
             raise ValueError("Lane ID must be between 1 and 8")
 
@@ -197,12 +203,20 @@ class CameraManager:
                     existing.label = label
                 return existing.snapshot()
 
+            active_count = sum(1 for worker in self._workers.values() if worker.running)
+            if active_count >= self.max_active:
+                raise RuntimeError(f"Maximum of {self.max_active} active cameras reached")
+
             shared_yolo = self._get_shared_yolo()
             detector = CameraDetector(
                 camera_index=camera_index,
                 use_yolo=shared_yolo is not None,
                 shared_yolo_detector=shared_yolo,
             )
+            # Stagger inference phase per camera so all workers don't call
+            # YOLO at the same instant — spreads the CPU spike evenly.
+            active_count_before = sum(1 for w in self._workers.values() if w.running)
+            inference_offset = active_count_before * (settings.YOLO_INFERENCE_INTERVAL / self.max_active)
             worker = CameraWorker(
                 camera_index=camera_index,
                 lane_id=lane_id,
@@ -211,12 +225,12 @@ class CameraManager:
                 process_fps=self.process_fps,
                 demand_callback=self.demand_callback,
                 remove_callback=self.remove_callback,
+                inference_offset=inference_offset,
             )
             if not worker.start():
                 raise RuntimeError(worker.last_error or "Camera failed to start")
             self._workers[camera_index] = worker
             return worker.snapshot()
-
     def stop(self, camera_index: int) -> bool:
         with self._lock:
             worker = self._workers.pop(camera_index, None)

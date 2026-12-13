@@ -124,11 +124,14 @@ const VehicleDetection = () => {
                 onChange={(event) => setCameraIndex(Number(event.target.value))}
                 className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-primary-500 sm:w-40"
               >
-                {Array.from({ length: system.maximum_active }, (_, index) => (
-                  <option key={index} value={index}>
-                    Camera {index}{activeIndices.has(index) ? ' (active)' : ''}
-                  </option>
-                ))}
+                {Array.from({ length: system.maximum_active }, (_, index) => {
+                  const activeWorker = system.cameras.find(c => c.camera_index === index)
+                  return (
+                    <option key={index} value={index}>
+                      Camera {index}{activeWorker ? ` (lane ${activeWorker.lane_id}${activeWorker.label ? ' · ' + activeWorker.label : ''})` : ''}
+                    </option>
+                  )
+                })}
               </select>
             </label>
 

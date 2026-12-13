@@ -1,15 +1,16 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard, BarChart3, FileText, Settings as SettingsIcon,
-  TrafficCone, LogOut, User, ChevronRight,
+  TrafficCone, LogOut, User, ChevronRight, Camera,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 
 const nav = [
-  { name: 'Dashboard',  href: '/',          icon: LayoutDashboard },
-  { name: 'Analytics',  href: '/analytics', icon: BarChart3 },
-  { name: 'Reports',    href: '/reports',   icon: FileText },
-  { name: 'Settings',   href: '/settings',  icon: SettingsIcon },
+  { name: 'Dashboard',   href: '/',          icon: LayoutDashboard },
+  { name: 'Live Cameras',href: '/cameras',   icon: Camera },
+  { name: 'Analytics',   href: '/analytics', icon: BarChart3 },
+  { name: 'Reports',     href: '/reports',   icon: FileText },
+  { name: 'Settings',    href: '/settings',  icon: SettingsIcon },
 ]
 
 const Layout = () => {

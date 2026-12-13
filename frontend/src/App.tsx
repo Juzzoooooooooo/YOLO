@@ -7,6 +7,7 @@ import Dashboard from './pages/Dashboard'
 import Analytics from './pages/Analytics'
 import Reports from './pages/Reports'
 import Settings from './pages/Settings'
+import VehicleDetection from './pages/VehicleDetection'
 
 const ProtectedRoutes = () => {
   const { isAuthenticated, mustChangePassword } = useAuth()
@@ -28,6 +29,7 @@ function App() {
           <Route path="/login" element={<LoginGate />} />
           <Route path="/" element={<ProtectedRoutes />}>
             <Route index element={<Dashboard />} />
+            <Route path="cameras" element={<VehicleDetection />} />
             <Route path="analytics" element={<Analytics />} />
             <Route path="reports" element={<Reports />} />
             <Route path="settings" element={<Settings />} />

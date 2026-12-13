@@ -1,56 +1,63 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Activity, Camera, StopCircle } from 'lucide-react'
-import { createCameraWebSocket } from '../services/api'
+import { detectionAPI } from '../services/api'
 import type { ManagedCameraStatus } from '../types'
-
-interface CameraFrameMessage extends ManagedCameraStatus {
-  frame?: string
-  error?: string
-}
 
 interface Props {
   camera: ManagedCameraStatus
   onStop: (cameraIndex: number) => Promise<void>
 }
 
+const SNAPSHOT_INTERVAL_MS = 1000
+
 const CameraMonitorCard = ({ camera, onStop }: Props) => {
   const [frame, setFrame] = useState<string | null>(null)
   const [vehicleCount, setVehicleCount] = useState(camera.vehicle_count)
   const [mode, setMode] = useState(camera.mode)
-  const [connection, setConnection] = useState<'connecting' | 'live' | 'error'>('connecting')
+  const [connection, setConnection] = useState<'updating' | 'ready' | 'error'>('updating')
   const [error, setError] = useState<string | null>(camera.last_error)
   const [stopping, setStopping] = useState(false)
 
+  const frameUrlRef = useRef<string | null>(null)
+  const unmountedRef = useRef(false)
+
   useEffect(() => {
-    const socket = createCameraWebSocket(camera.camera_index)
+    unmountedRef.current = false
 
-    socket.onopen = () => {
-      setConnection('live')
-      setError(null)
-    }
-    socket.onmessage = (event) => {
-      const message = JSON.parse(event.data) as CameraFrameMessage
-      if (message.error) {
-        setError(message.error)
+    const refreshSnapshot = async () => {
+      try {
+        const [statusResponse, snapshotResponse] = await Promise.all([
+          detectionAPI.cameraStatus(camera.camera_index),
+          detectionAPI.snapshot(camera.camera_index),
+        ])
+        if (unmountedRef.current) return
+
+        const nextFrameUrl = URL.createObjectURL(snapshotResponse.data)
+        if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current)
+        frameUrlRef.current = nextFrameUrl
+        setFrame(nextFrameUrl)
+        setVehicleCount(statusResponse.data.vehicle_count)
+        setMode(statusResponse.data.mode)
+        setError(statusResponse.data.last_error)
+        setConnection(statusResponse.data.last_error ? 'error' : 'ready')
+      } catch (requestError) {
+        if (unmountedRef.current) return
+        console.error('Unable to refresh camera snapshot:', requestError)
         setConnection('error')
-        return
+        setError('Unable to update this camera snapshot')
+      } finally {
+        if (!unmountedRef.current) {
+          window.setTimeout(() => void refreshSnapshot(), SNAPSHOT_INTERVAL_MS)
+        }
       }
-      if (message.frame) {
-        setFrame(`data:image/jpeg;base64,${message.frame}`)
-      }
-      setVehicleCount(message.vehicle_count)
-      setMode(message.mode)
-      setError(message.last_error)
-    }
-    socket.onerror = () => {
-      setConnection('error')
-      setError('Unable to connect to this camera stream')
-    }
-    socket.onclose = () => {
-      setConnection((current) => current === 'error' ? 'error' : 'connecting')
     }
 
-    return () => socket.close()
+    void refreshSnapshot()
+
+    return () => {
+      unmountedRef.current = true
+      if (frameUrlRef.current) URL.revokeObjectURL(frameUrlRef.current)
+    }
   }, [camera.camera_index])
 
   const stop = async () => {
@@ -81,10 +88,10 @@ const CameraMonitorCard = ({ camera, onStop }: Props) => {
         )}
 
         <div className={`absolute left-3 top-3 flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-semibold text-white ${
-          connection === 'live' ? 'bg-red-600' : connection === 'error' ? 'bg-amber-600' : 'bg-slate-700'
+          connection === 'ready' ? 'bg-green-700' : connection === 'error' ? 'bg-amber-600' : 'bg-slate-700'
         }`}>
-          <Activity className={`h-3.5 w-3.5 ${connection === 'live' ? 'animate-pulse' : ''}`} />
-          {connection === 'live' ? 'LIVE' : connection === 'error' ? 'ERROR' : 'CONNECTING'}
+          <Activity className={`h-3.5 w-3.5 ${connection === 'updating' ? 'animate-pulse' : ''}`} />
+          {connection === 'ready' ? 'SNAPSHOT' : connection === 'error' ? 'ERROR' : 'UPDATING'}
         </div>
 
         <div className="absolute right-3 top-3 rounded-full bg-slate-950/80 px-2.5 py-1 text-xs font-medium text-white backdrop-blur">

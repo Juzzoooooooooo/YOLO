@@ -148,15 +148,15 @@ async def startup_event():
     if restored:
         logger.info(f"Restored {restored} saved camera assignment(s)")
 
-    # Auto-start cameras one at a time (Windows MSMF locks the camera device
-    # if multiple threads call VideoCapture simultaneously, causing all to fail).
-    # Cameras not physically present are skipped silently.
+    # Probe Linux camera indexes sequentially; indexes can exceed the camera count.
     def _auto_start_cameras() -> None:
         import threading
-        for camera_index in range(settings.CAMERA_MAX_ACTIVE):
+        for camera_index in range(32):
+            if camera_manager.status()["active_count"] >= settings.CAMERA_MAX_ACTIVE:
+                break
             if camera_manager.get_worker(camera_index) is not None:
                 continue  # already restored from saved assignment
-            lane_id = camera_index + 1
+            lane_id = camera_manager.status()["active_count"] + 1
             try:
                 camera_manager.start(camera_index, lane_id)
                 worker = camera_manager.get_worker(camera_index)

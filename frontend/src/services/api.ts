@@ -110,6 +110,13 @@ export const hardwareAPI = {
 // Persistent multi-camera monitoring
 export const detectionAPI = {
   status: () => api.get<CameraSystemStatus>('/api/detection/cameras/status'),
+  cameraStatus: (cameraIndex: number) =>
+    api.get<ManagedCameraStatus>('/api/detection/camera/status', { params: { camera_index: cameraIndex } }),
+  snapshot: (cameraIndex: number) =>
+    api.get<Blob>('/api/detection/camera/snapshot', {
+      params: { camera_index: cameraIndex },
+      responseType: 'blob',
+    }),
   start: (cameraIndex: number, laneId: number, label?: string) =>
     api.post<{ success: boolean; message: string; camera: ManagedCameraStatus }>(
       `/api/detection/cameras/${cameraIndex}/start`,
@@ -119,11 +126,6 @@ export const detectionAPI = {
   stop: (cameraIndex: number) =>
     api.post<{ success: boolean; message: string }>(`/api/detection/cameras/${cameraIndex}/stop`),
   stopAll: () => api.post('/api/detection/cameras/actions/stop-all'),
-}
-
-export const createCameraWebSocket = (cameraIndex: number): WebSocket => {
-  const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000'
-  return new WebSocket(`${WS_BASE_URL}/api/detection/cameras/${cameraIndex}/stream`)
 }
 
 // WebSocket connection
