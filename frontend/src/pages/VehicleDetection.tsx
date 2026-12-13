@@ -118,13 +118,13 @@ const VehicleDetection = () => {
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <label className="text-sm text-slate-400">
-              Camera index
+              Camera index (0 – 7)
               <select
                 value={cameraIndex}
                 onChange={(event) => setCameraIndex(Number(event.target.value))}
                 className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-primary-500 sm:w-40"
               >
-                {Array.from({ length: system.maximum_active }, (_, index) => {
+                {Array.from({ length: 8 }, (_, index) => {
                   const activeWorker = system.cameras.find(c => c.camera_index === index)
                   return (
                     <option key={index} value={index}>

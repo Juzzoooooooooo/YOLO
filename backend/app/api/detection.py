@@ -34,6 +34,8 @@ async def cameras_status():
 @router.post("/cameras/{camera_index}/start")
 async def start_managed_camera(camera_index: int, lane_id: int, label: str = None):
     """Start one camera worker and feed its count into one lane."""
+    if not 0 <= camera_index <= 7:
+        raise HTTPException(status_code=400, detail="Camera index must be between 0 and 7")
     try:
         camera = camera_manager.start(camera_index, lane_id)
         # Save the assignment so it survives a backend restart.

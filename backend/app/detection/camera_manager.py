@@ -190,8 +190,8 @@ class CameraManager:
         self._lock = RLock()
 
     def start(self, camera_index: int, lane_id: int, label: Optional[str] = None) -> dict:
-        if not 0 <= camera_index <= 31:
-            raise ValueError("Camera index must be between 0 and 31")
+        if not 0 <= camera_index <= 7:
+            raise ValueError("Camera index must be between 0 and 7")
         if not 1 <= lane_id <= 8:
             raise ValueError("Lane ID must be between 1 and 8")
 
@@ -240,10 +240,25 @@ class CameraManager:
         return True
 
     def stop_all(self) -> None:
+        # Snapshot active assignments BEFORE stopping workers so the DB
+        # records their last-known lane and label.  Workers are stopped
+        # after saving, ensuring restore_assignments() can bring them back
+        # on the next startup.
         with self._lock:
             workers = list(self._workers.values())
             self._workers.clear()
+
         for worker in workers:
+            if worker.running:
+                try:
+                    self.persist_assignment(
+                        worker.camera_index, worker.lane_id, worker.label
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not persist assignment for camera %s before stop_all",
+                        worker.camera_index,
+                    )
             worker.stop()
 
     # ------------------------------------------------------------------
@@ -295,6 +310,10 @@ class CameraManager:
         Re-start every active assignment stored in the database.
         Called once during application startup. Returns the count of
         assignments that were successfully restored.
+
+        This method is synchronous and fully completes before returning,
+        so the caller (startup) can safely launch _auto_start_cameras
+        afterwards without a race on lane IDs or worker registration.
         """
         try:
             from app.core.database import SessionLocal
@@ -329,7 +348,55 @@ class CameraManager:
                     lane_id,
                     exc,
                 )
+                # Mark the saved assignment inactive so it doesn't block the
+                # auto-start from using that lane slot on the next startup.
+                self.delete_assignment(camera_index)
+
         return restored
+
+    @staticmethod
+    def probe_real_camera_indexes() -> list[int]:
+        """
+        Return only the camera indexes that are actual capture devices.
+
+        On Linux/Raspberry Pi, V4L2 creates multiple /dev/videoN nodes per
+        physical camera (e.g. /dev/video0 is the camera, /dev/video1 is its
+        metadata node).  Probing all 32 indexes wastes minutes at startup and
+        causes spurious workers for non-capture nodes.
+
+        Strategy: attempt to open each index and read one frame.  Indexes that
+        open but cannot deliver a frame are skipped.  We stop once we have
+        tried all indexes 0-7 (matching CAMERA_MAX_ACTIVE).
+        """
+        found: list[int] = []
+        import sys
+
+        for idx in range(8):
+            cap = None
+            try:
+                if sys.platform.startswith("linux") and hasattr(cv2, "CAP_V4L2"):
+                    cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+                else:
+                    cap = cv2.VideoCapture(idx)
+
+                if not cap.isOpened():
+                    continue
+
+                # Drain one frame to confirm it is a real capture device.
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                ret, _ = cap.read()
+                if ret:
+                    found.append(idx)
+                    logger.debug("Camera probe: index %d is a real capture device", idx)
+                else:
+                    logger.debug("Camera probe: index %d opened but no frame — skipping", idx)
+            except Exception as exc:
+                logger.debug("Camera probe: index %d error — %s", idx, exc)
+            finally:
+                if cap is not None:
+                    cap.release()
+
+        return found
 
     def get_worker(self, camera_index: int) -> Optional[CameraWorker]:
         with self._lock:

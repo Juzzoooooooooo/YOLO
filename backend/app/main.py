@@ -148,15 +148,35 @@ async def startup_event():
     if restored:
         logger.info(f"Restored {restored} saved camera assignment(s)")
 
-    # Probe Linux camera indexes sequentially; indexes can exceed the camera count.
+    # Probe only real capture devices — V4L2 on Linux creates metadata nodes
+    # (e.g. /dev/video1, /dev/video3) that are NOT cameras. Probing all 32
+    # indexes used to pick up /dev/video22 and similar ghost nodes and assign
+    # them real lane IDs. probe_real_camera_indexes() opens each index 0-7,
+    # reads one frame, and returns only the ones that actually deliver frames.
     def _auto_start_cameras() -> None:
-        import threading
-        for camera_index in range(32):
+        from app.detection.camera_manager import CameraManager
+
+        real_indexes = CameraManager.probe_real_camera_indexes()
+        logger.info("Camera probe found real capture indexes: %s", real_indexes)
+
+        for camera_index in real_indexes:
+            # restore_assignments() already completed before this thread
+            # started, so any index it registered is already in _workers.
+            if camera_manager.get_worker(camera_index) is not None:
+                continue  # already restored from a saved assignment
+
             if camera_manager.status()["active_count"] >= settings.CAMERA_MAX_ACTIVE:
                 break
-            if camera_manager.get_worker(camera_index) is not None:
-                continue  # already restored from saved assignment
-            lane_id = camera_manager.status()["active_count"] + 1
+
+            # Compute lane_id inside the manager's own lock via a fresh
+            # active_count read — prevents two cameras racing to lane 1.
+            with camera_manager._lock:
+                lane_id = (
+                    sum(1 for w in camera_manager._workers.values() if w.running) + 1
+                )
+                if lane_id > 8:
+                    break
+
             try:
                 camera_manager.start(camera_index, lane_id)
                 worker = camera_manager.get_worker(camera_index)
@@ -165,10 +185,11 @@ async def startup_event():
                     logger.info(f"Auto-started camera {camera_index} → lane {lane_id}")
                 else:
                     camera_manager.stop(camera_index)
-            except Exception:
-                pass  # No camera at this index — skip silently
+            except Exception as exc:
+                logger.debug("Auto-start skipped camera %d: %s", camera_index, exc)
 
-    # Run in a background thread so startup doesn't block the HTTP server.
+    # restore_assignments() above is synchronous and fully done before we
+    # launch this thread, so there is no race between restore and auto-start.
     import threading
     threading.Thread(target=_auto_start_cameras, name="camera-auto-start", daemon=True).start()
 
@@ -176,8 +197,9 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     """Cleanup on shutdown"""
-    # Persist current assignments before stopping workers so they can be
-    # restored on the next startup. Workers are stopped after saving.
+    # stop_all() saves every active camera assignment to the database before
+    # stopping the workers, so restore_assignments() on the next startup can
+    # bring them all back automatically.
     camera_manager.stop_all()
     pico_reader.stop()
     traffic_controller.shutdown()
